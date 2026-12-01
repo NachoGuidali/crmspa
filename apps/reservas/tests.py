@@ -674,3 +674,70 @@ class CharlaCerradaTest(TestCase):
         self.assertEqual(r.status_code, 200, r.content)
         self.conv.refresh_from_db()
         self.assertTrue(self.conv.estado_bot.get('charla_cerrada'))
+
+
+class RecontactoConObjetivoTest(TestCase):
+    """El recontacto lo escribe el bot, no una plantilla fija.
+
+    "¿Te quedó alguna duda? Si querés te paso info de las experiencias" le ofrece a la
+    persona justo lo que ya tiene. En noviembre de 2026, 41 de 59 charlas murieron después
+    de recibir la información.
+    """
+
+    def setUp(self):
+        from apps.automations.models import Automatizacion
+        from apps.whatsapp.models import ConfiguracionWhatsApp, PlantillaMensaje
+
+        ConfiguracionWhatsApp.objects.create(pk=1)
+        self.contacto = Contacto.objects.create(nombre='Vero', telefono='+5491166390020')
+        self.conv = Conversacion.objects.create(
+            telefono=self.contacto.telefono, contacto=self.contacto, nombre_contacto='Vero',
+            bot_activo=True, estado_bot={'estado_flujo': 'menu'},
+            ultimo_mensaje_at=timezone.now() - timedelta(hours=20))
+        Mensaje.objects.create(
+            conversacion=self.conv, direccion=Mensaje.Direccion.SALIENTE,
+            tipo=Mensaje.Tipo.TEXTO, contenido='Te paso el precio...',
+            timestamp=timezone.now() - timedelta(hours=20))
+        self.plantilla = PlantillaMensaje.objects.create(
+            nombre='seguimiento', cuerpo='Hola {{nombre}}! ¿Te quedó alguna duda?')
+        self.auto, _ = Automatizacion.objects.update_or_create(
+            tipo=Automatizacion.Tipo.SEGUIMIENTO_CHARLA,
+            defaults={'activa': True, 'plantilla': self.plantilla,
+                      'parametros': {'horas_sin_respuesta': 4, 'ventana_horas': 48}})
+
+    def _correr(self):
+        from apps.automations import tasks
+
+        with patch('apps.whatsapp.tasks.forward_to_n8n.delay') as al_bot, \
+                patch('apps.automations.tasks.enviar_automatico') as plantilla:
+            tasks.seguimiento_charla(self.auto)
+        return al_bot, plantilla
+
+    def test_sin_objetivo_sigue_usando_la_plantilla(self):
+        al_bot, plantilla = self._correr()
+        self.assertTrue(plantilla.called)
+        self.assertFalse(al_bot.called)
+
+    def test_con_objetivo_lo_escribe_el_bot(self):
+        self.auto.parametros = {**self.auto.parametros,
+                                'objetivo': 'Retomá como vendedora y ofrecele dos fechas.'}
+        self.auto.save(update_fields=['parametros'])
+        al_bot, plantilla = self._correr()
+        self.assertTrue(al_bot.called)
+        self.assertFalse(plantilla.called, 'no se manda la plantilla fija')
+        payload = al_bot.call_args[0][0]
+        self.assertEqual(payload['phone'], self.conv.telefono)
+        self.assertEqual(payload['message'], '')
+        self.assertIsNone(payload['mensaje_id'], 'sin mensaje_id el bot sabe que lo retoma él')
+        self.assertIn('vendedora', payload['objetivo'])
+
+    def test_queda_registrado_para_no_repetirlo(self):
+        from apps.automations.models import AutomatizacionLog
+
+        self.auto.parametros = {**self.auto.parametros, 'objetivo': 'Cerrá la venta.'}
+        self.auto.save(update_fields=['parametros'])
+        self._correr()
+        log = AutomatizacionLog.objects.filter(
+            resultado=AutomatizacionLog.Resultado.EXITOSO).first()
+        self.assertIsNotNone(log)
+        self.assertFalse(self._correr()[0].called, 'no se le escribe dos veces')

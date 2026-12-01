@@ -20,7 +20,11 @@ class Automatizacion(models.Model):
     activa = models.BooleanField(default=True)
     parametros = models.JSONField(
         default=dict, blank=True,
-        help_text='Ej. {"horas_antes": 24} o {"horas_plazo_sena": 2} o {"dias_inactividad": 60}.',
+        help_text='Ej. {"horas_antes": 24} o {"horas_plazo_sena": 2} o {"dias_inactividad": 60}. '
+                  'En el seguimiento de conversación se puede poner "objetivo": ahí el mensaje '
+                  'lo escribe el bot leyendo toda la charla, en vez de mandar la plantilla. '
+                  'Ej. {"horas_sin_respuesta": 20, "objetivo": "Retomá la conversación como '
+                  'vendedora para cerrar la venta: ofrecele dos fechas concretas."}',
     )
     plantilla = models.ForeignKey(
         'whatsapp.PlantillaMensaje', null=True, blank=True,

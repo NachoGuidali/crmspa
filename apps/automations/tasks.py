@@ -458,6 +458,22 @@ def seguimiento_charla(automatizacion):
         if contacto and not _contacto_acepta(contacto, automatizacion):
             continue
 
+        # Con un `objetivo` cargado en los parámetros, el mensaje lo escribe el BOT: se le
+        # manda el objetivo y él lee toda la charla y redacta. Una plantilla fija como
+        # "¿te quedó alguna duda?" le ofrece a la persona lo que ya tiene, y en noviembre
+        # de 2026 esa fue la causa de que 41 de 59 charlas murieran después de la info.
+        # Sin objetivo sigue andando como antes, con la plantilla.
+        objetivo = (automatizacion.parametros.get('objetivo') or '').strip()
+        if objetivo:
+            try:
+                _recontacto_con_el_bot(conv, objetivo)
+                _log(automatizacion, AutomatizacionLog.Resultado.EXITOSO,
+                     f'Objetivo enviado al bot: {objetivo[:120]}', contacto=contacto)
+            except Exception as exc:
+                logger.exception('Error pidiéndole el recontacto al bot para %s', conv.telefono)
+                _log(automatizacion, AutomatizacionLog.Resultado.ERROR, str(exc), contacto=contacto)
+            continue
+
         plantilla = automatizacion.plantilla
         contexto = {
             'nombre': (conv.get_display_name() or '').split(' ')[0],
@@ -474,6 +490,29 @@ def seguimiento_charla(automatizacion):
         except Exception as exc:
             logger.exception('Error en seguimiento_charla para %s', conv.telefono)
             _log(automatizacion, AutomatizacionLog.Resultado.ERROR, str(exc), contacto=contacto)
+
+
+def _recontacto_con_el_bot(conv, objetivo):
+    """Le pide al bot que retome esa charla, con un objetivo en vez de un texto escrito.
+
+    Va por el mismo webhook que un mensaje entrante, pero sin mensaje: el bot reconoce que
+    es un recordatorio interno (`objetivo`, sin `mensaje_id`), lee el historial y escribe.
+    Si decide que no corresponde escribir, no manda nada.
+    """
+    from apps.configuracion.models import ConfiguracionNegocio
+    from apps.whatsapp.tasks import forward_to_n8n
+
+    forward_to_n8n.delay({
+        'phone': conv.telefono,
+        'message': '',
+        'objetivo': objetivo,
+        'mensaje_id': None,
+        'contact_name': conv.nombre_contacto,
+        'bot_n8n_activo': True,
+        'conversacion_id': conv.id,
+        'fuera_de_horario': not ConfiguracionNegocio.get_solo().esta_en_horario_atencion(),
+        'data': {},
+    })
 
 HANDLERS = {
     Automatizacion.Tipo.RECORDATORIO_24H: recordatorio_24h,
