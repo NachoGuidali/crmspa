@@ -255,7 +255,12 @@ class ReservasPorContactoView(ApiKeyLoggedView, APIView):
         telefono = normalize_ar_phone(telefono)
 
         reservas = Reserva.objects.filter(contacto__telefono=telefono).order_by('-fecha')
-        return Response(ReservaSerializer(reservas, many=True).data)
+        # Envuelto en un objeto a propósito. Devolvía la lista pelada, y n8n convierte cada
+        # elemento de un array en un item suelto: el nodo que lee la respuesta recibía UNA
+        # reserva en vez de la lista y contestaba "por este número no me figura ninguna
+        # reserva" aunque estuviera ahí (pasó el 18/11/2026 con una reserva confirmada y
+        # paga). Leerlo con $input.all() no se puede: ese nodo corre una vez por item.
+        return Response({'reservas': ReservaSerializer(reservas, many=True).data})
 
 
 class ReservaBuscarView(ApiKeyLoggedView, APIView):

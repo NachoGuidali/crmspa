@@ -313,6 +313,46 @@ class AsistioCobraElSaldoTest(TestCase):
         self.assertEqual(saldos_por_cobrar()['total'], 0)
 
 
+class PorTelefonoTest(TestCase):
+    """La respuesta va envuelta en un objeto, no como lista pelada.
+
+    n8n convierte cada elemento de un array en un item suelto, así que el nodo que lee la
+    respuesta recibía UNA reserva en vez de la lista y contestaba "por este número no me
+    figura ninguna reserva". Y no se puede arreglar del lado de n8n leyendo todos los items:
+    ese nodo corre una vez por item.
+    """
+
+    def setUp(self):
+        from apps.integraciones.models import ApiKey
+
+        self.key = ApiKey.objects.create(nombre='n8n')
+        self.contacto = Contacto.objects.create(nombre='Marcela', telefono='+5491163585824')
+        circuito = Circuito.objects.create(
+            nombre='Spa de Parejas Premium', capacidad_minima=2, capacidad_maxima=2,
+            sena_valor=50, precio_semana=356000, precio_finde=390000)
+        turno = Turno.objects.create(
+            nombre='Mañana', hora_inicio=time(11), hora_fin=time(16),
+            dias_aplicables=[0, 1, 2, 3, 4, 5, 6])
+        Reserva.objects.create(
+            contacto=self.contacto, circuito=circuito, turno=turno,
+            fecha=date.today() + timedelta(days=3), cantidad_personas=2,
+            estado=Reserva.Estado.CONFIRMADO, precio_total=370000, monto_sena=185000)
+
+    def test_devuelve_un_objeto_con_la_lista_adentro(self):
+        r = self.client.get('/api/v1/reservas/por-telefono/?telefono=5491163585824',
+                            HTTP_X_API_KEY=str(self.key.key))
+        self.assertEqual(r.status_code, 200)
+        datos = r.json()
+        self.assertIsInstance(datos, dict, 'una lista pelada se rompe en items sueltos en n8n')
+        self.assertEqual(len(datos['reservas']), 1)
+        self.assertEqual(datos['reservas'][0]['estado'], 'confirmado')
+
+    def test_sin_reservas_devuelve_la_lista_vacia(self):
+        r = self.client.get('/api/v1/reservas/por-telefono/?telefono=5491100000000',
+                            HTTP_X_API_KEY=str(self.key.key))
+        self.assertEqual(r.json(), {'reservas': []})
+
+
 class AvisoDeReservaTest(TestCase):
     """Lo que ve el equipo cuando entra una reserva: tiene que alcanzar para trabajar sin
     abrir el CRM (extras, nombre, teléfono, total, seña y el saldo a cobrar el día)."""
