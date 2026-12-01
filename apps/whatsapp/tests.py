@@ -7,6 +7,7 @@ bot — y si la transcripción falla, vuelve a quedar exactamente como antes.
 import os
 import shutil
 import tempfile
+from datetime import timedelta
 from unittest.mock import patch
 
 from django.test import TestCase, override_settings
@@ -441,3 +442,70 @@ class VigiaDeConexionTest(TestCase):
         self._correr('close')
         html = self.client.get(reverse('whatsapp:inbox')).content.decode()
         self.assertIn('El WhatsApp del spa está desconectado', html)
+
+
+class ReenviarSinResponderTest(TestCase):
+    """El comando que le vuelve a pasar al bot lo que quedó sin contestar."""
+
+    def setUp(self):
+        from apps.contactos.models import Contacto
+
+        self.contacto = Contacto.objects.create(nombre='Cami', telefono='+5491166390010')
+        self.conv = Conversacion.objects.create(
+            telefono=self.contacto.telefono, contacto=self.contacto, nombre_contacto='Cami',
+            bot_activo=True, ultimo_mensaje_at=timezone.now() - timedelta(hours=5))
+
+    def _entrante(self, texto='Hola! Quiero consultar', hace_horas=5):
+        return Mensaje.objects.create(
+            conversacion=self.conv, direccion=Mensaje.Direccion.ENTRANTE,
+            tipo=Mensaje.Tipo.TEXTO, contenido=texto,
+            timestamp=timezone.now() - timedelta(hours=hace_horas))
+
+    def _saliente(self, hace_horas=1):
+        return Mensaje.objects.create(
+            conversacion=self.conv, direccion=Mensaje.Direccion.SALIENTE,
+            tipo=Mensaje.Tipo.TEXTO, contenido='Te cuento...',
+            timestamp=timezone.now() - timedelta(hours=hace_horas))
+
+    def _correr(self, *args):
+        from django.core.management import call_command
+
+        with patch('apps.whatsapp.tasks.forward_to_n8n.delay') as envio:
+            call_command('reenviar_sin_responder', *args)
+        return envio
+
+    def test_en_seco_no_manda_nada(self):
+        self._entrante()
+        self.assertFalse(self._correr().called)
+
+    def test_con_aplicar_reenvia_el_ultimo_mensaje(self):
+        msg = self._entrante('Quiero el Premium para el sábado')
+        envio = self._correr('--aplicar')
+        self.assertTrue(envio.called)
+        payload = envio.call_args[0][0]
+        self.assertEqual(payload['phone'], self.conv.telefono)
+        self.assertEqual(payload['message'], 'Quiero el Premium para el sábado')
+        self.assertEqual(payload['mensaje_id'], msg.id)
+        self.assertTrue(payload['bot_n8n_activo'])
+
+    def test_si_ya_le_contestamos_no_se_reenvia(self):
+        self._entrante()
+        self._saliente()
+        self.assertFalse(self._correr('--aplicar').called)
+
+    def test_la_charla_cerrada_no_se_reabre(self):
+        self._entrante()
+        self.conv.estado_bot = {'charla_cerrada': True}
+        self.conv.save(update_fields=['estado_bot'])
+        self.assertFalse(self._correr('--aplicar').called)
+
+    def test_la_charla_derivada_queda_para_una_persona(self):
+        self._entrante()
+        self.conv.estado = Conversacion.Estado.REQUIERE_ATENCION_HUMANA
+        self.conv.save(update_fields=['estado'])
+        self.assertFalse(self._correr('--aplicar').called)
+
+    def test_un_adjunto_sin_texto_no_se_reenvia(self):
+        """El payload crudo no se guarda, así que la imagen no se puede volver a mandar."""
+        self._entrante(texto='')
+        self.assertFalse(self._correr('--aplicar').called)
