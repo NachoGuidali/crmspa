@@ -7,7 +7,7 @@ bot — y si la transcripción falla, vuelve a quedar exactamente como antes.
 import os
 import shutil
 import tempfile
-from datetime import timedelta
+from datetime import date, timedelta
 from unittest.mock import patch
 
 from django.test import TestCase, override_settings
@@ -15,6 +15,7 @@ from django.urls import reverse
 from django.utils import timezone
 
 from apps.whatsapp import services, transcripcion, webhook
+from apps.reservas.models import Reserva
 from apps.whatsapp.models import ConfiguracionWhatsApp, Conversacion, Mensaje
 
 TMP = tempfile.mkdtemp()
@@ -509,3 +510,59 @@ class ReenviarSinResponderTest(TestCase):
         """El payload crudo no se guarda, así que la imagen no se puede volver a mandar."""
         self._entrante(texto='')
         self.assertFalse(self._correr('--aplicar').called)
+
+
+class InformeConsultasTest(TestCase):
+    """El informe de consultas por período: es la medida para saber si un cambio sirvió."""
+
+    def setUp(self):
+        from apps.circuitos.models import Circuito
+        from apps.contactos.models import Contacto
+        from apps.turnero.models import Turno
+        from apps.whatsapp.models import PasoConversacion
+
+        self.circuito = Circuito.objects.create(
+            nombre='Spa Pareja', capacidad_minima=2, capacidad_maxima=2, sena_valor=50,
+            precio_semana=320000, precio_finde=350000)
+        self.turno = Turno.objects.create(
+            nombre='Mañana', hora_inicio=__import__('datetime').time(11),
+            hora_fin=__import__('datetime').time(16), dias_aplicables=[0, 1, 2, 3, 4, 5, 6])
+        # Dos consultas: una que solo preguntó y otra que avanzó hasta elegir fecha.
+        for i, avanzo in enumerate([False, True]):
+            conv = Conversacion.objects.create(telefono=f'+549116600001{i}')
+            Mensaje.objects.create(
+                conversacion=conv, direccion=Mensaje.Direccion.ENTRANTE,
+                tipo=Mensaje.Tipo.TEXTO, contenido='Hola!',
+                timestamp=timezone.now() - timedelta(days=2))
+            if avanzo:
+                PasoConversacion.objects.create(conversacion=conv, paso='turno_fecha')
+
+    def _salida(self, *args):
+        from io import StringIO
+
+        from django.core.management import call_command
+
+        out = StringIO()
+        call_command('informe_consultas', *args, stdout=out)
+        return out.getvalue()
+
+    def test_cuenta_las_consultas_y_las_que_avanzaron(self):
+        salida = self._salida('--por', 'mes')
+        self.assertIn('TOTAL', salida)
+        # 2 consultas, 1 avanzó, 0 reservas
+        linea = [l for l in salida.splitlines() if l.startswith('TOTAL')][0]
+        self.assertEqual(linea.split()[1:4], ['2', '1', '0'])
+
+    def test_cuenta_las_reservas_del_periodo(self):
+        from apps.contactos.models import Contacto
+
+        contacto = Contacto.objects.create(nombre='Ana', telefono='+5491166000099')
+        Reserva.objects.create(
+            contacto=contacto, circuito=self.circuito, turno=self.turno,
+            fecha=date.today() + timedelta(days=5), cantidad_personas=2,
+            estado=Reserva.Estado.CONFIRMADO, precio_total=320000, monto_sena=160000,
+            origen=Reserva.Origen.WHATSAPP_BOT)
+        salida = self._salida('--por', 'mes')
+        linea = [l for l in salida.splitlines() if l.startswith('TOTAL')][0]
+        self.assertEqual(linea.split()[3], '1')
+        self.assertIn('(1/0)', salida)
