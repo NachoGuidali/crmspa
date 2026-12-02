@@ -566,3 +566,58 @@ class InformeConsultasTest(TestCase):
         linea = [l for l in salida.splitlines() if l.startswith('TOTAL')][0]
         self.assertEqual(linea.split()[3], '1')
         self.assertIn('(1/0)', salida)
+
+
+class ExportarConversacionesTest(TestCase):
+    """El export para analizar las charlas: sin datos personales salvo que se pidan."""
+
+    def setUp(self):
+        from apps.contactos.models import Contacto
+
+        self.contacto = Contacto.objects.create(nombre='Marcela Cotichini',
+                                                telefono='+5491166390030')
+        self.conv = Conversacion.objects.create(
+            telefono=self.contacto.telefono, contacto=self.contacto,
+            nombre_contacto='Marce', estado_bot={'estado_flujo': 'menu'},
+            ultimo_mensaje_at=timezone.now())
+        Mensaje.objects.create(
+            conversacion=self.conv, direccion=Mensaje.Direccion.ENTRANTE,
+            tipo=Mensaje.Tipo.TEXTO, contenido='Hola! Cuánto sale el de parejas?',
+            timestamp=timezone.now() - timedelta(minutes=5))
+        Mensaje.objects.create(
+            conversacion=self.conv, direccion=Mensaje.Direccion.SALIENTE,
+            tipo=Mensaje.Tipo.TEXTO, contenido='x' * 900,
+            timestamp=timezone.now() - timedelta(minutes=4))
+        Mensaje.objects.create(
+            conversacion=self.conv, direccion=Mensaje.Direccion.SALIENTE,
+            tipo=Mensaje.Tipo.TEXTO, contenido='ESTO NO LLEGÓ', status=Mensaje.Status.FALLIDO,
+            timestamp=timezone.now() - timedelta(minutes=3))
+
+    def _salida(self, *args):
+        from io import StringIO
+
+        from django.core.management import call_command
+
+        out = StringIO()
+        call_command('exportar_conversaciones', *args, stdout=out)
+        return out.getvalue()
+
+    def test_por_defecto_no_salen_datos_personales(self):
+        salida = self._salida()
+        self.assertNotIn('Marce', salida)
+        self.assertNotIn('66390030', salida)
+        self.assertIn('charla 1', salida)
+        self.assertIn('Cuánto sale el de parejas?', salida)
+
+    def test_con_datos_salen_los_nombres(self):
+        self.assertIn('Marce', self._salida('--con-datos'))
+
+    def test_recorta_los_mensajes_larguisimos(self):
+        salida = self._salida()
+        self.assertIn('recortado, 900 caracteres', salida)
+
+    def test_no_exporta_lo_que_nunca_llego(self):
+        self.assertNotIn('ESTO NO LLEGÓ', self._salida())
+
+    def test_marca_el_desenlace(self):
+        self.assertIn('no reservó', self._salida())
