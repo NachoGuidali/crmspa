@@ -17,6 +17,16 @@ logger = logging.getLogger('apps.automations')
 # vuelve a intentarlo en cada pasada (cada 15 minutos) mientras la charla siga en la ventana.
 MAX_INTENTOS_SEGUIMIENTO = 2
 
+MAX_RECONTACTOS = 2
+
+# Cuántas veces como máximo le escribimos a alguien que no contesta, en total, antes de que
+# vuelva a escribir ella. Son dos porque hay dos seguimientos (el de las horas y el del día
+# siguiente). El contador vive en la conversación y no en el log de la automatización: el
+# recontacto que escribe el bot es asincrónico (el CRM le pide el mensaje a n8n y la respuesta
+# sale medio minuto después), así que `ultimo_mensaje_at` termina siendo POSTERIOR al log y el
+# control de "ya le escribí" no lo veía. El 2 y 3 de diciembre de 2026 eso le mandó CUATRO
+# mensajes casi idénticos a la misma persona, ofreciéndole las mismas dos fechas.
+
 # Automatizaciones que le escriben AL CLIENTE. Todas respetan el horario de atención: un
 # WhatsApp del spa a las 2 de la mañana molesta y queda mal. `alerta_cupo` queda afuera
 # porque es un aviso interno al equipo, y `reclamo_sena` también: la seña vence sola y el
@@ -440,6 +450,10 @@ def seguimiento_charla(automatizacion):
 
         if ya_escribio(automatizacion.tipo):
             continue
+        # Tope duro, independiente del log: cuántas veces ya le escribimos desde que ella
+        # habló por última vez.
+        if (conv.estado_bot or {}).get('recontactos', 0) >= MAX_RECONTACTOS:
+            continue
         # Un envío fallido no cuenta como escrito, así que sin este freno la automatización
         # lo reintentaba en CADA pasada (cada 15 minutos) hasta que la charla saliera de la
         # ventana de 48 hs: el 19/11/2026 a Marcela le quedaron cinco intentos seguidos en el
@@ -467,6 +481,7 @@ def seguimiento_charla(automatizacion):
         if objetivo:
             try:
                 _recontacto_con_el_bot(conv, objetivo)
+                _contar_recontacto(conv)
                 _log(automatizacion, AutomatizacionLog.Resultado.EXITOSO,
                      f'Objetivo enviado al bot: {objetivo[:120]}', contacto=contacto)
             except Exception as exc:
@@ -486,10 +501,18 @@ def seguimiento_charla(automatizacion):
             return      # sin plantilla no tiene sentido recorrer el resto
         try:
             enviar_automatico(telefono=conv.telefono, plantilla=plantilla, contexto=contexto)
+            _contar_recontacto(conv)
             _log(automatizacion, AutomatizacionLog.Resultado.EXITOSO, mensaje, contacto=contacto)
         except Exception as exc:
             logger.exception('Error en seguimiento_charla para %s', conv.telefono)
             _log(automatizacion, AutomatizacionLog.Resultado.ERROR, str(exc), contacto=contacto)
+
+
+def _contar_recontacto(conv):
+    estado = dict(conv.estado_bot or {})
+    estado['recontactos'] = int(estado.get('recontactos') or 0) + 1
+    conv.estado_bot = estado
+    conv.save(update_fields=['estado_bot'])
 
 
 def _recontacto_con_el_bot(conv, objetivo):

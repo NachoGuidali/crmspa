@@ -196,6 +196,9 @@ class Conversacion(models.Model):
         # después "¿te quedó alguna duda?" a alguien que ya dijo que no por ahora. Se
         # desmarca solo cuando la persona vuelve a escribir (ver `_guardar_mensaje_entrante`).
         'charla_cerrada',
+        # Cuántas veces le escribimos nosotros desde su último mensaje. Se reinicia solo
+        # cuando la persona vuelve a escribir (ver `_guardar_mensaje_entrante`).
+        'recontactos',
     ]
 
     class Meta:

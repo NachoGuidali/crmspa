@@ -68,8 +68,9 @@ def _guardar_mensaje_entrante(m: dict):
     # Si escribió de nuevo, la charla vuelve a estar abierta. El bot la marca como cerrada
     # cuando alguien se despide; sin esto, esa marca quedaría puesta para siempre y la
     # conversación no recibiría nunca más un seguimiento, aunque la persona vuelva.
-    if (conversacion.estado_bot or {}).get('charla_cerrada'):
-        conversacion.estado_bot = {**conversacion.estado_bot, 'charla_cerrada': False}
+    estado = conversacion.estado_bot or {}
+    if estado.get('charla_cerrada') or estado.get('recontactos'):
+        conversacion.estado_bot = {**estado, 'charla_cerrada': False, 'recontactos': 0}
         campos.append('estado_bot')
     if campos:
         conversacion.save(update_fields=campos)

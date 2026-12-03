@@ -741,3 +741,78 @@ class RecontactoConObjetivoTest(TestCase):
             resultado=AutomatizacionLog.Resultado.EXITOSO).first()
         self.assertIsNotNone(log)
         self.assertFalse(self._correr()[0].called, 'no se le escribe dos veces')
+
+
+class TopeDeRecontactosTest(TestCase):
+    """No más de dos mensajes nuestros entre dos mensajes de la persona.
+
+    El 2 y 3 de diciembre de 2026 una clienta recibió CUATRO mensajes casi idénticos
+    ofreciéndole las mismas dos fechas, sin haber contestado ninguno. El control de "ya le
+    escribí" comparaba el log de la automatización contra `ultimo_mensaje_at`, y como el
+    recontacto que escribe el bot es asincrónico, el mensaje sale DESPUÉS del log: el control
+    no lo veía y volvía a disparar en cada pasada.
+    """
+
+    def setUp(self):
+        from apps.automations.models import Automatizacion
+        from apps.whatsapp.models import ConfiguracionWhatsApp, PlantillaMensaje
+
+        ConfiguracionWhatsApp.objects.create(pk=1)
+        self.contacto = Contacto.objects.create(nombre='Gi', telefono='+5491166390040')
+        self.conv = Conversacion.objects.create(
+            telefono=self.contacto.telefono, contacto=self.contacto, bot_activo=True,
+            estado_bot={'estado_flujo': 'menu'},
+            ultimo_mensaje_at=timezone.now() - timedelta(hours=20))
+        Mensaje.objects.create(
+            conversacion=self.conv, direccion=Mensaje.Direccion.SALIENTE,
+            tipo=Mensaje.Tipo.TEXTO, contenido='Te paso el precio...',
+            timestamp=timezone.now() - timedelta(hours=20))
+        plantilla = PlantillaMensaje.objects.create(nombre='s', cuerpo='Hola {{nombre}}!')
+        self.auto, _ = Automatizacion.objects.update_or_create(
+            tipo=Automatizacion.Tipo.SEGUIMIENTO_CHARLA,
+            defaults={'activa': True, 'plantilla': plantilla,
+                      'parametros': {'horas_sin_respuesta': 4, 'ventana_horas': 48,
+                                     'objetivo': 'Retomá y cerrá la venta.'}})
+
+    def _correr(self):
+        """Una pasada, simulando que el mensaje del bot sale DESPUÉS (asincrónico)."""
+        from apps.automations import tasks
+
+        with patch('apps.whatsapp.tasks.forward_to_n8n.delay') as al_bot:
+            tasks.seguimiento_charla(self.auto)
+        if al_bot.called:
+            # Lo que hace n8n medio minuto más tarde: contestar. El mensaje queda DESPUÉS del
+            # log, que es justo lo que rompía el control. Se lo fecha 5 horas atrás para
+            # simular la pasada siguiente, con la ventana de 4 horas ya cumplida.
+            from apps.automations.models import AutomatizacionLog
+
+            hace_rato = timezone.now() - timedelta(hours=5)
+            Mensaje.objects.create(
+                conversacion=self.conv, direccion=Mensaje.Direccion.SALIENTE,
+                tipo=Mensaje.Tipo.TEXTO, contenido='Te dejo dos opciones...',
+                timestamp=hace_rato)
+            Conversacion.objects.filter(pk=self.conv.pk).update(ultimo_mensaje_at=hace_rato)
+            # El log se escribe ANTES de que salga el mensaje (el bot tarda medio minuto en
+            # contestar): ése es el desfasaje que rompía el control.
+            AutomatizacionLog.objects.filter(ejecutado_at__gt=hace_rato).update(
+                ejecutado_at=hace_rato - timedelta(minutes=1))
+            self.conv.refresh_from_db()
+        return al_bot.called
+
+    def test_no_le_escribe_cuatro_veces(self):
+        enviados = sum(1 for _ in range(6) if self._correr())
+        self.assertLessEqual(enviados, 2, 'como mucho dos recontactos sin respuesta')
+
+    def test_si_contesta_el_contador_se_reinicia(self):
+        from apps.whatsapp import services
+
+        for _ in range(4):          # acotado: sin el arreglo, esto no termina nunca
+            if not self._correr():
+                break
+        services._guardar_mensaje_entrante({
+            'from_phone': self.contacto.telefono, 'contact_name': 'Gi',
+            'message_id': 'VUELVE1', 'content': 'perdón, recién veo!', 'type': 'text',
+            'timestamp': timezone.now(),
+        })
+        self.conv.refresh_from_db()
+        self.assertEqual(self.conv.estado_bot.get('recontactos'), 0)
