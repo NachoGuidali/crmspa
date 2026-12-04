@@ -19,6 +19,14 @@ MAX_INTENTOS_SEGUIMIENTO = 2
 
 MAX_RECONTACTOS = 2
 
+def _recontactos_hechos(conv):
+    """Qué automatizaciones ya le escribieron desde el último mensaje de la persona."""
+    valor = (conv.estado_bot or {}).get('recontactos')
+    if isinstance(valor, list):
+        return valor
+    # Dato viejo (hasta el 04/12/2026 era un contador): sabemos cuántas veces, no cuáles.
+    return [None] * int(valor or 0)
+
 # Cuántas veces como máximo le escribimos a alguien que no contesta, en total, antes de que
 # vuelva a escribir ella. Son dos porque hay dos seguimientos (el de las horas y el del día
 # siguiente). El contador vive en la conversación y no en el log de la automatización: el
@@ -450,9 +458,13 @@ def seguimiento_charla(automatizacion):
 
         if ya_escribio(automatizacion.tipo):
             continue
-        # Tope duro, independiente del log: cuántas veces ya le escribimos desde que ella
-        # habló por última vez.
-        if (conv.estado_bot or {}).get('recontactos', 0) >= MAX_RECONTACTOS:
+        # Tope duro, independiente del log: cada automatización escribe UNA sola vez entre
+        # dos mensajes de la persona, y entre todas nunca más de MAX_RECONTACTOS. Lo de "una
+        # por automatización" importa: el 3 y 4 de diciembre de 2026, con el segundo
+        # seguimiento desactivado, el primero mandó igual dos mensajes casi iguales con las
+        # mismas fechas, porque el único tope era el total.
+        hechos = _recontactos_hechos(conv)
+        if automatizacion.tipo in hechos or len(hechos) >= MAX_RECONTACTOS:
             continue
         # Un envío fallido no cuenta como escrito, así que sin este freno la automatización
         # lo reintentaba en CADA pasada (cada 15 minutos) hasta que la charla saliera de la
@@ -464,7 +476,10 @@ def seguimiento_charla(automatizacion):
                 contacto=contacto, ejecutado_at__gte=conv.ultimo_mensaje_at,
         ).count() >= MAX_INTENTOS_SEGUIMIENTO:
             continue
-        primero_hecho = ya_escribio(Automatizacion.Tipo.SEGUIMIENTO_CHARLA)
+        # Igual que el tope: lo que vale es lo anotado en la conversación. El log solo sirve
+        # para las charlas viejas, de antes de que existiera `recontactos`.
+        primero_hecho = (Automatizacion.Tipo.SEGUIMIENTO_CHARLA in hechos
+                         or ya_escribio(Automatizacion.Tipo.SEGUIMIENTO_CHARLA))
         if es_segundo and not primero_hecho:
             continue        # todavía no le escribimos la primera vez
         if not es_segundo and primero_hecho:
@@ -481,7 +496,7 @@ def seguimiento_charla(automatizacion):
         if objetivo:
             try:
                 _recontacto_con_el_bot(conv, objetivo)
-                _contar_recontacto(conv)
+                _contar_recontacto(conv, automatizacion.tipo)
                 _log(automatizacion, AutomatizacionLog.Resultado.EXITOSO,
                      f'Objetivo enviado al bot: {objetivo[:120]}', contacto=contacto)
             except Exception as exc:
@@ -501,16 +516,16 @@ def seguimiento_charla(automatizacion):
             return      # sin plantilla no tiene sentido recorrer el resto
         try:
             enviar_automatico(telefono=conv.telefono, plantilla=plantilla, contexto=contexto)
-            _contar_recontacto(conv)
+            _contar_recontacto(conv, automatizacion.tipo)
             _log(automatizacion, AutomatizacionLog.Resultado.EXITOSO, mensaje, contacto=contacto)
         except Exception as exc:
             logger.exception('Error en seguimiento_charla para %s', conv.telefono)
             _log(automatizacion, AutomatizacionLog.Resultado.ERROR, str(exc), contacto=contacto)
 
 
-def _contar_recontacto(conv):
+def _contar_recontacto(conv, tipo):
     estado = dict(conv.estado_bot or {})
-    estado['recontactos'] = int(estado.get('recontactos') or 0) + 1
+    estado['recontactos'] = _recontactos_hechos(conv) + [tipo]
     conv.estado_bot = estado
     conv.save(update_fields=['estado_bot'])
 

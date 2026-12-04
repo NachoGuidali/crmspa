@@ -70,7 +70,7 @@ def _guardar_mensaje_entrante(m: dict):
     # conversación no recibiría nunca más un seguimiento, aunque la persona vuelva.
     estado = conversacion.estado_bot or {}
     if estado.get('charla_cerrada') or estado.get('recontactos'):
-        conversacion.estado_bot = {**estado, 'charla_cerrada': False, 'recontactos': 0}
+        conversacion.estado_bot = {**estado, 'charla_cerrada': False, 'recontactos': []}
         campos.append('estado_bot')
     if campos:
         conversacion.save(update_fields=campos)

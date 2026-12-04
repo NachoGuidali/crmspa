@@ -774,12 +774,12 @@ class TopeDeRecontactosTest(TestCase):
                       'parametros': {'horas_sin_respuesta': 4, 'ventana_horas': 48,
                                      'objetivo': 'Retomá y cerrá la venta.'}})
 
-    def _correr(self):
+    def _correr(self, auto=None):
         """Una pasada, simulando que el mensaje del bot sale DESPUÉS (asincrónico)."""
         from apps.automations import tasks
 
         with patch('apps.whatsapp.tasks.forward_to_n8n.delay') as al_bot:
-            tasks.seguimiento_charla(self.auto)
+            tasks.seguimiento_charla(auto or self.auto)
         if al_bot.called:
             # Lo que hace n8n medio minuto más tarde: contestar. El mensaje queda DESPUÉS del
             # log, que es justo lo que rompía el control. Se lo fecha 5 horas atrás para
@@ -799,9 +799,28 @@ class TopeDeRecontactosTest(TestCase):
             self.conv.refresh_from_db()
         return al_bot.called
 
-    def test_no_le_escribe_cuatro_veces(self):
+    def test_una_sola_vez_por_automatizacion(self):
+        # Está activo un solo seguimiento, así que le escribe UNA vez y no insiste.
         enviados = sum(1 for _ in range(6) if self._correr())
-        self.assertLessEqual(enviados, 2, 'como mucho dos recontactos sin respuesta')
+        self.assertEqual(enviados, 1, 'un seguimiento activo, un solo mensaje')
+
+    def test_con_los_dos_seguimientos_activos_escribe_dos_veces(self):
+        from apps.automations.models import Automatizacion
+        from apps.whatsapp.models import PlantillaMensaje
+
+        segundo, _ = Automatizacion.objects.update_or_create(
+            tipo=Automatizacion.Tipo.SEGUIMIENTO_CHARLA_2,
+            defaults={'activa': True,
+                      'plantilla': PlantillaMensaje.objects.create(nombre='s2', cuerpo='Hola!'),
+                      'parametros': {'horas_sin_respuesta': 4, 'ventana_horas': 96,
+                                     'objetivo': 'Último intento, ofrecele una fecha.'}})
+        enviados = 0
+        for _ in range(6):
+            for auto in (self.auto, segundo):
+                self.auto_actual = auto
+                if self._correr(auto):
+                    enviados += 1
+        self.assertEqual(enviados, 2, 'dos seguimientos activos, dos mensajes y ni uno más')
 
     def test_si_contesta_el_contador_se_reinicia(self):
         from apps.whatsapp import services
@@ -815,4 +834,4 @@ class TopeDeRecontactosTest(TestCase):
             'timestamp': timezone.now(),
         })
         self.conv.refresh_from_db()
-        self.assertEqual(self.conv.estado_bot.get('recontactos'), 0)
+        self.assertEqual(self.conv.estado_bot.get('recontactos'), [])
