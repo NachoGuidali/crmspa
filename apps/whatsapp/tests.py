@@ -621,3 +621,48 @@ class ExportarConversacionesTest(TestCase):
 
     def test_marca_el_desenlace(self):
         self.assertIn('no reservó', self._salida())
+
+
+class PlantillaSinCompletarTest(TestCase):
+    """Una plantilla con variables sin completar no sale del inbox.
+
+    El 05/12/2026 alguien mandó desde el inbox la plantilla del seguimiento, que usa
+    {{pendiente}}, y al cliente le llegó tal cual "Hola! 🌿 {{pendiente}}". El inbox solo
+    completa los posicionales de Meta ({{1}}, {{2}}); las de nombre las pone la automatización.
+    """
+
+    def setUp(self):
+        from apps.whatsapp.models import ConfiguracionWhatsApp, PlantillaMensaje
+
+        ConfiguracionWhatsApp.objects.create(pk=1)
+        self.con_nombre = PlantillaMensaje.objects.create(
+            nombre='seguimiento', cuerpo='Hola! 🌿 {{pendiente}}')
+        self.posicional = PlantillaMensaje.objects.create(
+            nombre='aviso', cuerpo='Hola {{1}}, te esperamos el {{2}}.')
+
+    def test_no_manda_variables_con_nombre(self):
+        from apps.whatsapp import services
+
+        with patch('apps.whatsapp.sender.send_template_message') as enviar:
+            with self.assertRaises(services.EnvioError) as caso:
+                services.enviar_plantilla(telefono='+5491155550000', plantilla=self.con_nombre)
+            enviar.assert_not_called()
+        self.assertIn('pendiente', str(caso.exception))
+
+    def test_no_manda_posicionales_sin_valor(self):
+        from apps.whatsapp import services
+
+        with patch('apps.whatsapp.sender.send_template_message') as enviar:
+            with self.assertRaises(services.EnvioError):
+                services.enviar_plantilla(telefono='+5491155550000',
+                                          plantilla=self.posicional, valores=['Ana'])
+            enviar.assert_not_called()
+
+    def test_con_todos_los_valores_si_manda(self):
+        from apps.whatsapp import services
+
+        with patch('apps.whatsapp.sender.send_template_message',
+                   return_value={'id': 'XYZ'}) as enviar:
+            services.enviar_plantilla(telefono='+5491155550000', plantilla=self.posicional,
+                                      valores=['Ana', 'sábado'])
+            enviar.assert_called_once()

@@ -1,4 +1,5 @@
 import logging
+import re
 from datetime import timedelta
 
 from django.contrib.auth import get_user_model
@@ -338,6 +339,20 @@ def enviar_plantilla(*, telefono, plantilla, valores=None, usuario=None):
     conversacion, _ = Conversacion.objects.get_or_create(telefono=telefono)
     contacto = conversacion.contacto or Contacto.objects.filter(telefono=telefono).first()
     contenido = plantilla.render_valores(valores)
+
+    # `render_valores` solo completa los posicionales ({{1}}, {{2}}), que son los de Meta. Las
+    # plantillas que usan las automatizaciones tienen variables con nombre ({{pendiente}},
+    # {{nombre}}) que las completa cada automatización con su contexto, no el inbox. El
+    # 05/12/2026 alguien mandó desde el inbox la plantilla del seguimiento y al cliente le
+    # llegó, tal cual, "Hola! 🌿 {{pendiente}}". Antes que mandar eso, no se manda.
+    sin_completar = re.findall(r'\{\{\s*([^}]+?)\s*\}\}', contenido)
+    if sin_completar:
+        faltan = ', '.join(dict.fromkeys(sin_completar))
+        raise EnvioError(
+            f'La plantilla "{plantilla.nombre}" tiene variables sin completar: {faltan}. '
+            'Si son {{1}}, {{2}}... cargalos en "valores" separados por |. '
+            'Si tienen nombre, esa plantilla la completa una automatización y no se puede '
+            'mandar a mano desde acá: escribí el mensaje en el cuadro de texto.')
 
     try:
         resultado = sender.send_template_message(telefono, plantilla, valores)
