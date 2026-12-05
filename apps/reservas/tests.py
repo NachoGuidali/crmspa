@@ -877,3 +877,56 @@ class TopeDeRecontactosTest(TestCase):
         })
         self.conv.refresh_from_db()
         self.assertEqual(self.conv.estado_bot.get('recontactos'), [])
+
+
+class RecordatorioConDatosUtilesTest(TestCase):
+    """El recordatorio de 24 h tiene que poder decir horario, saldo y cómo llegar.
+
+    Antes la plantilla solo recibía nombre, circuito, fecha, turno y monto_sena: el turno es
+    "Turno mañana" a secas, así que el mensaje no podía decir a qué hora los esperan, que es
+    justo lo que la persona necesita el día antes.
+    """
+
+    def setUp(self):
+        from apps.automations.models import Automatizacion
+        from apps.configuracion.models import ConfiguracionNegocio
+        from apps.whatsapp.models import ConfiguracionWhatsApp, PlantillaMensaje
+
+        ConfiguracionWhatsApp.objects.create(pk=1)
+        config = ConfiguracionNegocio.get_solo()
+        config.direccion = 'Ruta 3 km 42, Virrey del Pino'
+        config.mapa_url = 'https://maps.app.goo.gl/ejemplo'
+        config.save()
+
+        self.contacto = Contacto.objects.create(nombre='Ana', telefono='+5491155551234')
+        circuito = Circuito.objects.create(
+            nombre='Spa de Parejas Premium', capacidad_maxima=2, sena_valor=50,
+            precio_semana=178000, precio_finde=195000)
+        turno = Turno.objects.create(nombre='Turno mañana', hora_inicio=time(11, 0),
+                                     hora_fin=time(16, 0))
+        self.reserva = Reserva.objects.create(
+            contacto=self.contacto, circuito=circuito, turno=turno,
+            fecha=date(2026, 12, 12), cantidad_personas=2,
+            precio_total=356000, monto_sena=178000, monto_pagado=178000,
+            estado=Reserva.Estado.CONFIRMADO)
+        self.auto, _ = Automatizacion.objects.update_or_create(
+            tipo=Automatizacion.Tipo.RECORDATORIO_24H,
+            defaults={'activa': True, 'parametros': {'horas_antes': 24},
+                      'plantilla': PlantillaMensaje.objects.create(
+                          nombre='recordatorio',
+                          cuerpo='Hola {{nombre}}! {{fecha_larga}} · {{turno}} ({{horario}})\n'
+                                 '{{circuito}} · {{personas}} personas\n'
+                                 'Saldo: {{saldo}}\n{{direccion}}\n{{mapa}}')})
+
+    def test_el_mensaje_sale_con_horario_saldo_y_direccion(self):
+        from apps.automations import tasks
+
+        with patch('apps.automations.tasks.enviar_automatico') as enviar:
+            tasks._enviar_a_reserva(self.auto, self.reserva)
+        texto = self.auto.plantilla.render(enviar.call_args.kwargs['contexto'])
+        self.assertIn('sábado 12 de diciembre', texto)
+        self.assertIn('11:00 a 16:00', texto)
+        self.assertIn('$178.000', texto)                 # el saldo, no el total
+        self.assertIn('Ruta 3 km 42', texto)
+        self.assertIn('https://maps.app.goo.gl/ejemplo', texto)
+        self.assertNotIn('{{', texto, 'no puede quedar ninguna variable sin completar')

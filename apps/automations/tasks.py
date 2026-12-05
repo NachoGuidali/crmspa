@@ -114,6 +114,26 @@ def _ya_enviado_a_contacto_este_anio(automatizacion, contacto):
     ).exists()
 
 
+DIAS_LARGOS = ['lunes', 'martes', 'miércoles', 'jueves', 'viernes', 'sábado', 'domingo']
+MESES_LARGOS = ['enero', 'febrero', 'marzo', 'abril', 'mayo', 'junio', 'julio', 'agosto',
+                'septiembre', 'octubre', 'noviembre', 'diciembre']
+
+
+def _fecha_larga(fecha):
+    """'sábado 12 de diciembre', como lo escribe el bot. `strftime('%A')` sale en inglés."""
+    return f'{DIAS_LARGOS[fecha.weekday()]} {fecha.day} de {MESES_LARGOS[fecha.month - 1]}'
+
+
+def _plata(monto):
+    return '$' + f'{int(monto or 0):,}'.replace(',', '.')
+
+
+def _config_negocio():
+    from apps.configuracion.models import ConfiguracionNegocio
+
+    return ConfiguracionNegocio.get_solo()
+
+
 def _enviar_a_reserva(automatizacion, reserva, contexto_extra=None):
     if not _contacto_acepta(reserva.contacto, automatizacion):
         _log(automatizacion, AutomatizacionLog.Resultado.OMITIDO, 'Contacto no acepta este tipo de mensaje',
@@ -123,8 +143,17 @@ def _enviar_a_reserva(automatizacion, reserva, contexto_extra=None):
         'nombre': reserva.contacto.nombre,
         'circuito': reserva.circuito.nombre,
         'fecha': reserva.fecha.strftime('%d/%m/%Y'),
-        'turno': reserva.turno.nombre,
-        'monto_sena': str(reserva.monto_sena),
+        'fecha_larga': _fecha_larga(reserva.fecha),
+        'turno': reserva.turno.nombre if reserva.turno else '',
+        # El nombre del turno es solo "Turno mañana": el horario hay que decirlo aparte, que
+        # es lo que la persona necesita el día antes.
+        'horario': (f'{reserva.turno.hora_inicio:%H:%M} a {reserva.turno.hora_fin:%H:%M}'
+                    if reserva.turno else ''),
+        'personas': str(reserva.cantidad_personas or ''),
+        'monto_sena': _plata(reserva.monto_sena),
+        'saldo': _plata(reserva.saldo),
+        'direccion': _config_negocio().direccion or '',
+        'mapa': _config_negocio().mapa_url or '',
         **(contexto_extra or {}),
     }
     plantilla = automatizacion.plantilla
