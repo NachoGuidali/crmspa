@@ -444,6 +444,20 @@ def seguimiento_charla(automatizacion):
         if ultimo is None or ultimo.direccion != Mensaje.Direccion.SALIENTE:
             continue        # si el último mensaje es del cliente, el que debe contestar es el bot
 
+        # Las horas se cuentan desde el último mensaje DE ELLA, no desde el último de la
+        # charla. `ultimo_mensaje_at` (el filtro de arriba, que es el que puede hacer el
+        # índice) se mueve también con lo que escribimos nosotros, así que cada recontacto
+        # nuestro reiniciaba el reloj: 20 horas después la charla volvía a calificar y la
+        # ventana de 48 no se cerraba nunca, porque la refrescábamos solos. En diciembre de
+        # 2026 eso le mandó tres mensajes a la misma persona, uno cada 20 horas clavadas.
+        ultimo_de_ella = (conv.mensajes.filter(direccion=Mensaje.Direccion.ENTRANTE)
+                          .order_by('-timestamp').first())
+        if ultimo_de_ella is None:
+            continue        # nunca escribió: no hay conversación que retomar
+        silencio = ahora - ultimo_de_ella.timestamp
+        if silencio < timedelta(hours=horas) or silencio > timedelta(hours=ventana):
+            continue
+
         contacto = conv.contacto
         # Una sola vez por charla: se mira si ya se escribió después del último mensaje.
         # Una sola vez por charla y por tipo: se mira si ya se escribió desde el último

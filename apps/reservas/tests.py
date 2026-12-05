@@ -435,6 +435,11 @@ class SeguimientoCharlaTest(TestCase):
             nombre_contacto='Marce', bot_activo=True,
             estado_bot={'estado_flujo': 'menu'},
             ultimo_mensaje_at=timezone.now() - timedelta(hours=20))
+        # Ella escribió y le contestamos: las horas se cuentan desde SU mensaje.
+        Mensaje.objects.create(
+            conversacion=self.conv, direccion=Mensaje.Direccion.ENTRANTE,
+            tipo=Mensaje.Tipo.TEXTO, contenido='hola, consulta',
+            timestamp=timezone.now() - timedelta(hours=21))
         Mensaje.objects.create(
             conversacion=self.conv, direccion=Mensaje.Direccion.SALIENTE,
             tipo=Mensaje.Tipo.TEXTO, contenido='Te paso la info',
@@ -622,6 +627,11 @@ class CharlaCerradaTest(TestCase):
             telefono=self.contacto.telefono, contacto=self.contacto, bot_activo=True,
             estado_bot={'estado_flujo': 'menu'},
             ultimo_mensaje_at=timezone.now() - timedelta(hours=20))
+        # Ella escribió y le contestamos: las horas se cuentan desde SU mensaje.
+        Mensaje.objects.create(
+            conversacion=self.conv, direccion=Mensaje.Direccion.ENTRANTE,
+            tipo=Mensaje.Tipo.TEXTO, contenido='lo hablo y te aviso',
+            timestamp=timezone.now() - timedelta(hours=21))
         Mensaje.objects.create(
             conversacion=self.conv, direccion=Mensaje.Direccion.SALIENTE,
             tipo=Mensaje.Tipo.TEXTO, contenido='Cuando quieran avanzamos',
@@ -694,6 +704,11 @@ class RecontactoConObjetivoTest(TestCase):
             telefono=self.contacto.telefono, contacto=self.contacto, nombre_contacto='Vero',
             bot_activo=True, estado_bot={'estado_flujo': 'menu'},
             ultimo_mensaje_at=timezone.now() - timedelta(hours=20))
+        # Ella preguntó y le contestamos: las horas se cuentan desde SU mensaje.
+        Mensaje.objects.create(
+            conversacion=self.conv, direccion=Mensaje.Direccion.ENTRANTE,
+            tipo=Mensaje.Tipo.TEXTO, contenido='¿cuánto sale?',
+            timestamp=timezone.now() - timedelta(hours=21))
         Mensaje.objects.create(
             conversacion=self.conv, direccion=Mensaje.Direccion.SALIENTE,
             tipo=Mensaje.Tipo.TEXTO, contenido='Te paso el precio...',
@@ -763,6 +778,11 @@ class TopeDeRecontactosTest(TestCase):
             telefono=self.contacto.telefono, contacto=self.contacto, bot_activo=True,
             estado_bot={'estado_flujo': 'menu'},
             ultimo_mensaje_at=timezone.now() - timedelta(hours=20))
+        # Ella preguntó y le contestamos: las horas se cuentan desde SU mensaje.
+        Mensaje.objects.create(
+            conversacion=self.conv, direccion=Mensaje.Direccion.ENTRANTE,
+            tipo=Mensaje.Tipo.TEXTO, contenido='¿cuánto sale?',
+            timestamp=timezone.now() - timedelta(hours=21))
         Mensaje.objects.create(
             conversacion=self.conv, direccion=Mensaje.Direccion.SALIENTE,
             tipo=Mensaje.Tipo.TEXTO, contenido='Te paso el precio...',
@@ -821,6 +841,28 @@ class TopeDeRecontactosTest(TestCase):
                 if self._correr(auto):
                     enviados += 1
         self.assertEqual(enviados, 2, 'dos seguimientos activos, dos mensajes y ni uno más')
+
+    def test_nuestro_propio_mensaje_no_reinicia_el_reloj(self):
+        """La ventana se cuenta desde el mensaje de ELLA, no desde el último de la charla.
+
+        Ella escribió hace 50 horas (fuera de la ventana de 48) y nosotros le escribimos hace
+        20. Mirando `ultimo_mensaje_at` la charla vuelve a calificar, y así le salieron tres
+        mensajes seguidos, uno cada 20 horas. No tiene que salir ninguno.
+        """
+        Mensaje.objects.filter(conversacion=self.conv).delete()
+        Mensaje.objects.create(
+            conversacion=self.conv, direccion=Mensaje.Direccion.ENTRANTE,
+            tipo=Mensaje.Tipo.TEXTO, contenido='¿cuánto sale?',
+            timestamp=timezone.now() - timedelta(hours=50))
+        Mensaje.objects.create(
+            conversacion=self.conv, direccion=Mensaje.Direccion.SALIENTE,
+            tipo=Mensaje.Tipo.TEXTO, contenido='¿te quedó alguna duda?',
+            timestamp=timezone.now() - timedelta(hours=20))
+        Conversacion.objects.filter(pk=self.conv.pk).update(
+            ultimo_mensaje_at=timezone.now() - timedelta(hours=20),
+            estado_bot={'estado_flujo': 'menu'})       # sin marca previa, como las viejas
+        self.conv.refresh_from_db()
+        self.assertFalse(self._correr(), 'no se le escribe a quien habló hace más de 48 h')
 
     def test_si_contesta_el_contador_se_reinicia(self):
         from apps.whatsapp import services
