@@ -842,6 +842,25 @@ class TopeDeRecontactosTest(TestCase):
                     enviados += 1
         self.assertEqual(enviados, 2, 'dos seguimientos activos, dos mensajes y ni uno más')
 
+    def test_a_quien_compro_un_voucher_no_se_le_escribe(self):
+        """Un voucher pagado es una venta cerrada, aunque no haya ninguna reserva.
+
+        El 06/12/2026 alguien pagó un voucher de $390.000 y al día siguiente le tocaba el
+        "¿te quedó alguna duda? te ofrezco dos fechas": la guarda que ya había mira reservas,
+        y un voucher no es una reserva hasta que lo canjean.
+        """
+        from apps.vouchers.models import Voucher
+
+        circuito = Circuito.objects.create(
+            nombre='Spa de Parejas Premium', capacidad_maxima=2, sena_valor=50,
+            precio_semana=178000, precio_finde=195000)
+        Voucher.objects.create(
+            circuito=circuito, personas=2, comprador_nombre='Gi',
+            comprador_telefono=self.contacto.telefono, monto=390000,
+            estado=Voucher.Estado.ACTIVO,
+            fecha_vencimiento=timezone.localdate() + timedelta(days=60))
+        self.assertFalse(self._correr(), 'ya compró: no se le ofrece nada')
+
     def test_nuestro_propio_mensaje_no_reinicia_el_reloj(self):
         """La ventana se cuenta desde el mensaje de ELLA, no desde el último de la charla.
 

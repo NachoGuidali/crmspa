@@ -425,6 +425,7 @@ def seguimiento_charla(automatizacion):
       - estamos en horario de atención.
     """
     from apps.configuracion.models import ConfiguracionNegocio
+    from apps.vouchers.models import Voucher
     from apps.whatsapp.models import Conversacion, Mensaje
 
     horas = float(automatizacion.parametros.get('horas_sin_respuesta', 4))
@@ -457,6 +458,16 @@ def seguimiento_charla(automatizacion):
         if Reserva.objects.ocupando_cupo().filter(
                 contacto__telefono=conv.telefono, fecha__gte=hoy).exists():
             continue
+        # Compró un voucher de regalo: la venta está hecha, aunque no haya ninguna reserva.
+        # El 06/12/2026 alguien pagó un voucher de $390.000 y al día siguiente le tocaba el
+        # "¿te quedó alguna duda? te ofrezco dos fechas": la guarda de más arriba mira
+        # reservas, y un voucher no es una reserva hasta que lo canjean.
+        if Voucher.objects.filter(
+                comprador_telefono__endswith=conv.telefono[-10:],
+                estado__in=(Voucher.Estado.PENDIENTE_APROBACION, Voucher.Estado.ACTIVO),
+        ).exists():
+            continue
+
         # La charla terminó bien y la persona dijo que vuelve: no se la persigue. Lo marca
         # el bot cuando ve la despedida, y se desmarca solo si vuelve a escribir. Pasó el
         # 24/11/2026 dos veces el mismo día: a alguien que dijo "lo comparto con mis amigas y
