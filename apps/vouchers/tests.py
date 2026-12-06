@@ -319,3 +319,36 @@ class PantallaTest(VoucherBaseTest):
         r = self.client.get(reverse('vouchers:detalle', args=[voucher.pk]))
         self.assertEqual(r.status_code, 200)
         self.assertIn(voucher.imagen.url, r.content.decode())
+
+
+class VoucherImpagoSePuedeAprobarTest(TestCase):
+    """Un voucher sin comprobante tiene que poder darse por pagado desde la pantalla.
+
+    El 06/12/2026 el bot armó un voucher, el cliente transfirió y mandó el comprobante, pero
+    el comprobante se tomó como la seña de una reserva vieja que había quedado a medio armar.
+    El voucher quedó en "pendiente de pago" y el detalle no mostraba ningún botón para
+    aprobarlo: hubo que crear otro a mano.
+    """
+
+    def setUp(self):
+        self.usuario = get_user_model().objects.create_user(
+            username='fiore2', password='x', rol='dueno')
+        self.client.force_login(self.usuario)
+        circuito = Circuito.objects.create(
+            nombre='Spa de Parejas Premium', capacidad_maxima=2, sena_valor=50,
+            precio_semana=178000, precio_finde=195000)
+        self.voucher = Voucher.objects.create(
+            circuito=circuito, personas=2, comprador_nombre='Claudio Sabatino',
+            monto=390000, estado=Voucher.Estado.PENDIENTE_PAGO,
+            fecha_vencimiento=date.today() + timedelta(days=60))
+
+    def test_el_detalle_ofrece_marcarlo_pagado(self):
+        r = self.client.get(reverse('vouchers:detalle', args=[self.voucher.pk]))
+        self.assertContains(r, 'Marcar pagado y enviar')
+
+    def test_aprobarlo_lo_deja_activo(self):
+        with patch('apps.vouchers.services.generar_archivos'):
+            self.client.post(reverse('vouchers:aprobar', args=[self.voucher.pk]))
+        self.voucher.refresh_from_db()
+        self.assertEqual(self.voucher.estado, Voucher.Estado.ACTIVO)
+        self.assertIsNotNone(self.voucher.fecha_vencimiento)

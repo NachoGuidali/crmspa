@@ -99,6 +99,17 @@ class Voucher(models.Model):
         return self.estado == self.Estado.PENDIENTE_APROBACION
 
     @property
+    def espera_pago(self):
+        """Armado pero sin transferencia registrada.
+
+        Puede pasar que el pago llegue igual y el comprobante no quede pegado acá: el 06/12/2026
+        alguien mandó el comprobante del voucher y, como venía de una reserva a medio armar, se
+        tomó como la seña de esa reserva. El voucher quedó así, y desde la pantalla no había
+        forma de darlo por pagado: hubo que crear otro a mano.
+        """
+        return self.estado == self.Estado.PENDIENTE_PAGO
+
+    @property
     def pagado(self):
         """Ya se cobró: sirve para no mostrar 'esperando la transferencia' donde no va."""
         return self.estado in (self.Estado.ACTIVO, self.Estado.CANJEADO, self.Estado.VENCIDO)

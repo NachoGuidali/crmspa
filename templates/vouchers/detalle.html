@@ -12,6 +12,11 @@
       <button class="btn" type="submit" onclick="return confirm('¿La transferencia está bien? Se le manda el voucher por WhatsApp.')">Aprobar y enviar</button>
     </form>
     {% endif %}
+    {% if voucher.espera_pago %}
+    <form method="post" action="{% url 'vouchers:aprobar' voucher.pk %}">{% csrf_token %}
+      <button class="btn" type="submit" onclick="return confirm('Este voucher no tiene comprobante cargado. ¿Confirmás que la transferencia llegó igual? Se le manda el voucher por WhatsApp.')">Marcar pagado y enviar</button>
+    </form>
+    {% endif %}
     {% if voucher.vigente %}
     <form method="post" action="{% url 'vouchers:reenviar' voucher.pk %}">{% csrf_token %}
       <button class="btn btn-secondary" type="submit">{% if voucher.enviado_at %}Reenviar{% else %}Enviar por WhatsApp{% endif %}</button>
