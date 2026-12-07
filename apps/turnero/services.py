@@ -1,4 +1,5 @@
 from django.db.models import Count, Sum
+from django.utils import timezone
 
 from .models import BloqueoManual, Feriado, Turno
 
@@ -124,7 +125,11 @@ def disponibilidad_circuito(circuito, fecha):
         if not turno.aplica_en(fecha):
             continue
 
-        bloqueado = dia_completo_bloqueado or turno.id in bloqueados_ids
+        # Un turno de hoy que ya arrancó no se ofrece. El 07/12/2026, a las 12:18, el bot
+        # ofreció el turno de 11:00 a 16:00 de ese mismo día: el circuito dura cinco horas y
+        # ya habían pasado casi ochenta minutos. Se mira la hora local, que es la del spa.
+        ya_empezo = fecha == timezone.localdate() and turno.hora_inicio <= timezone.localtime().time()
+        bloqueado = dia_completo_bloqueado or turno.id in bloqueados_ids or ya_empezo
 
         cupo_ocupado = 0
         ocupado_por_otro_circuito = False
@@ -156,7 +161,8 @@ def disponibilidad_circuito(circuito, fecha):
             'cupo_ocupado': cupo_ocupado,
             'cupo_disponible': cupo_disponible,
             'bloqueado': bloqueado,
-            'motivo_bloqueo': (motivos_bloqueo.get(turno.id) or motivos_bloqueo.get(None) or '') if bloqueado else '',
+            'motivo_bloqueo': ('turno_ya_empezado' if ya_empezo and not (dia_completo_bloqueado or turno.id in bloqueados_ids)
+                               else (motivos_bloqueo.get(turno.id) or motivos_bloqueo.get(None) or '')) if bloqueado else '',
             'ocupado_por_otro_circuito': ocupado_por_otro_circuito,
         })
 
