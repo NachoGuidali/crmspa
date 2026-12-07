@@ -352,3 +352,27 @@ class VoucherImpagoSePuedeAprobarTest(TestCase):
         self.voucher.refresh_from_db()
         self.assertEqual(self.voucher.estado, Voucher.Estado.ACTIVO)
         self.assertIsNotNone(self.voucher.fecha_vencimiento)
+
+
+class TelefonoDelCompradorTest(TestCase):
+    """El teléfono se guarda normalizado, se escriba como se escriba.
+
+    El voucher se manda por WhatsApp a ese número y el seguimiento automático lo usa para no
+    perseguir a quien ya compró: un "11 6166-9218" con espacios rompe las dos cosas.
+    """
+
+    def test_cada_formato_queda_igual(self):
+        from apps.vouchers.forms import VoucherForm
+
+        circuito = Circuito.objects.create(
+            nombre='Spa de Parejas Premium', capacidad_minima=2, capacidad_maxima=2,
+            sena_valor=50, precio_semana=178000, precio_finde=195000)
+        for escrito in ('11 6166-9218', '1161669218', '+5491161669218', '01161669218'):
+            form = VoucherForm(data={
+                'circuito': circuito.pk, 'personas': 2, 'comprador_nombre': 'Sole Gori',
+                'comprador_telefono': escrito, 'medio_pago': 'transferencia',
+                'fecha_vencimiento': date.today() + timedelta(days=60),
+            })
+            self.assertTrue(form.is_valid(), f'{escrito}: {form.errors}')
+            self.assertEqual(form.cleaned_data['comprador_telefono'], '+5491161669218',
+                             f'no se normalizó "{escrito}"')

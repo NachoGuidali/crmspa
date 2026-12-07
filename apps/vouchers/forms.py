@@ -35,6 +35,18 @@ class VoucherForm(forms.ModelForm):
         )
         self.fields['personas'].help_text = 'Para cuántas personas es. En el circuito de pareja, 2.'
 
+    def clean_comprador_telefono(self):
+        """Se guarda siempre como +549XXXXXXXXXX, escriba como escriba quien lo carga.
+
+        No es cosmético: el voucher se manda por WhatsApp a ese número, y el seguimiento
+        automático lo usa para no perseguir a alguien que ya compró. Un "11 6166-9218" con
+        espacios no coincide con el teléfono de la conversación y las dos cosas fallan.
+        """
+        from utils.phone import normalize_ar_phone
+
+        valor = (self.cleaned_data.get('comprador_telefono') or '').strip()
+        return normalize_ar_phone(valor) if valor else ''
+
     def clean(self):
         from . import services
 
