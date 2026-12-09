@@ -459,6 +459,35 @@ class SeguimientoCharlaTest(TestCase):
             tasks.seguimiento_charla(self.auto)
         return envio
 
+    def test_al_voucher_impago_se_le_recuerda(self):
+        """Pidió un voucher de regalo y no transfirió: eso también se retoma.
+
+        El reclamo de seña es para reservas, que ocupan cupo y vencen; un voucher impago no
+        tiene nada de eso y quedaba en silencio para siempre. El 07/12/2026 alguien dejó los
+        datos de un regalo de $390.000, no transfirió y nadie volvió a escribirle.
+        """
+        self.conv.estado_bot = {'estado_flujo': 'voucher_pago_comprobante'}
+        self.conv.save(update_fields=['estado_bot'])
+        envio = self._correr()
+        self.assertTrue(envio.called, 'al voucher impago se le escribe')
+        self.assertIn('comprobante', envio.call_args.kwargs['contexto']['pendiente'])
+
+    def test_al_voucher_ya_pago_no_se_le_escribe(self):
+        """Si ya transfirió, la venta está hecha: no se lo persigue (ver db31b38)."""
+        from apps.vouchers.models import Voucher
+
+        self.conv.estado_bot = {'estado_flujo': 'voucher_pago_comprobante'}
+        self.conv.save(update_fields=['estado_bot'])
+        circuito = Circuito.objects.create(
+            nombre='Spa de Parejas Premium', capacidad_maxima=2, sena_valor=50,
+            precio_semana=178000, precio_finde=195000)
+        Voucher.objects.create(
+            circuito=circuito, personas=2, comprador_nombre='Marce',
+            comprador_telefono=self.contacto.telefono, monto=390000,
+            estado=Voucher.Estado.PENDIENTE_APROBACION,
+            fecha_vencimiento=timezone.localdate() + timedelta(days=60))
+        self.assertFalse(self._correr().called)
+
     def test_de_madrugada_no_se_le_escribe_a_nadie(self):
         """Un WhatsApp del spa a las 2 de la mañana molesta y queda mal.
 

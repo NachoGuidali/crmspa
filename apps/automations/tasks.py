@@ -405,6 +405,12 @@ PENDIENTE_POR_PASO = {
     'turno_menu_especial_cantidad': 'Quedamos por la mitad: me faltaba saber para cuántas personas era el menú especial.',
     'turno_confirmar_resumen': 'Quedamos por la mitad: me faltaba que me confirmes la reserva.',
     'turno_pago': 'Quedamos por la mitad: me faltaba saber cómo vas a abonar la seña.',
+    # Pidió un voucher de regalo y todavía no transfirió. Va acá y no en el reclamo de seña,
+    # que es para reservas: un voucher no ocupa cupo, así que no hay nada que liberar ni plazo
+    # que vencer, y sin esto quedaba en silencio para siempre. El 07/12/2026 alguien dejó los
+    # datos de un regalo de $390.000, no transfirió y nadie volvió a escribirle.
+    'voucher_pago_comprobante': 'Quedamos por la mitad: me faltaba el comprobante de la '
+                                'transferencia para dejarte el voucher listo para regalar.',
     # turno_pago_comprobante queda afuera a propósito: de ese se encarga el reclamo de seña,
     # que además libera el cupo. Dos mensajes por lo mismo es acoso.
 }
