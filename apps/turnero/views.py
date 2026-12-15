@@ -11,18 +11,27 @@ from .services import disponibilidad_circuito, disponibilidad_rango, turnero_cru
 def _ultimo_dia_reservable():
     """Hasta dónde llega la agenda que ve el BOT. `None` si no hay tope.
 
+    Se cuenta por MESES COMPLETOS y no por días corridos: "dos meses" en diciembre es hasta el
+    28 de febrero inclusive, no hasta el 13. Con días, febrero quedaba cortado por la mitad y
+    la agenda se iba corriendo sola todos los días, que no es como lo piensa el spa.
+
     El límite vive acá, en la API, y no en el servicio: la pantalla del turnero y la carga a
     mano tienen que seguir viendo todo el calendario, porque el equipo sí puede tomar una
-    reserva lejana si quiere. Lo que no queremos es que el bot comprometa marzo en diciembre.
+    reserva lejana si quiere. Lo que no queremos es que la tome el bot solo.
     """
-    from datetime import timedelta
+    import calendar
 
     from django.utils import timezone
 
     from apps.configuracion.models import ConfiguracionNegocio
 
-    dias = ConfiguracionNegocio.get_solo().agenda_abierta_dias
-    return timezone.localdate() + timedelta(days=int(dias)) if dias else None
+    meses = int(ConfiguracionNegocio.get_solo().agenda_abierta_meses or 0)
+    if not meses:
+        return None
+    hoy = timezone.localdate()
+    total = hoy.month - 1 + meses
+    anio, mes = hoy.year + total // 12, total % 12 + 1
+    return hoy.replace(year=anio, month=mes, day=calendar.monthrange(anio, mes)[1])
 
 
 class DisponibilidadView(ApiKeyLoggedView, APIView):

@@ -66,7 +66,7 @@ class AgendaAbiertaTest(TestCase):
         Turno.objects.create(nombre='Turno mañana', hora_inicio=time(11), hora_fin=time(16),
                              dias_aplicables=[0, 1, 2, 3, 4, 5, 6])
         config = ConfiguracionNegocio.get_solo()
-        config.agenda_abierta_dias = 60
+        config.agenda_abierta_meses = 2
         config.dias_laborables = [0, 1, 2, 3, 4, 5, 6]
         config.save()
         self.key = ApiKey.objects.create(nombre='bot', activa=True)
@@ -82,19 +82,41 @@ class AgendaAbiertaTest(TestCase):
         self.assertTrue(self._dia(30)['habilitado'])
 
     def test_mas_alla_del_tope_no_se_ofrece(self):
-        d = self._dia(90)
+        d = self._dia(130)
         self.assertFalse(d['habilitado'])
         self.assertEqual(d['motivo_cierre'], 'fuera_de_agenda')
         self.assertEqual(d['turnos'], [])
 
+    def _fin_de_mes(self, meses):
+        import calendar
+
+        hoy = timezone.localdate()
+        total = hoy.month - 1 + meses
+        anio, mes = hoy.year + total // 12, total % 12 + 1
+        return hoy.replace(year=anio, month=mes, day=calendar.monthrange(anio, mes)[1])
+
+    def test_llega_hasta_fin_del_segundo_mes(self):
+        """Con 2, en diciembre se reserva hasta el 28 de febrero: el mes entero, no 60 días."""
+        tope = self._fin_de_mes(2)
+        r = self.client.get('/api/v1/disponibilidad/',
+                            {'circuito_id': self.circuito.id, 'fecha': tope.isoformat()},
+                            **self.cab).json()
+        self.assertTrue(r['habilitado'], f'{tope} tiene que entrar')
+        from datetime import timedelta as td
+        r2 = self.client.get('/api/v1/disponibilidad/',
+                             {'circuito_id': self.circuito.id,
+                              'fecha': (tope + td(days=1)).isoformat()}, **self.cab).json()
+        self.assertFalse(r2['habilitado'], 'el día siguiente ya es el mes que no está abierto')
+
     def test_el_rango_se_recorta_y_lo_dice(self):
-        desde = timezone.localdate() + timedelta(days=50)
-        hasta = timezone.localdate() + timedelta(days=90)
+        # Dentro del máximo de 62 días que admite el endpoint, pero cruzando el tope.
+        desde = self._fin_de_mes(2) - timedelta(days=10)
+        hasta = self._fin_de_mes(2) + timedelta(days=30)
         r = self.client.get('/api/v1/disponibilidad/rango/',
                             {'circuito_id': self.circuito.id, 'desde': desde.isoformat(),
                              'hasta': hasta.isoformat()}, **self.cab).json()
         self.assertTrue(r['recortado_por_agenda'])
-        self.assertEqual(r['hasta'], (timezone.localdate() + timedelta(days=60)).isoformat())
+        self.assertEqual(r['hasta'], self._fin_de_mes(2).isoformat())
 
     def test_el_turnero_del_crm_sigue_viendo_todo(self):
         from apps.turnero.services import disponibilidad_circuito
@@ -106,6 +128,6 @@ class AgendaAbiertaTest(TestCase):
         from apps.configuracion.models import ConfiguracionNegocio
 
         config = ConfiguracionNegocio.get_solo()
-        config.agenda_abierta_dias = 0
+        config.agenda_abierta_meses = 0
         config.save()
         self.assertTrue(self._dia(300)['habilitado'])
