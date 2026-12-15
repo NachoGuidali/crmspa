@@ -8,6 +8,23 @@ from .serializers import DisponibilidadQuerySerializer, RangoDisponibilidadQuery
 from .services import disponibilidad_circuito, disponibilidad_rango, turnero_crudo
 
 
+def _ultimo_dia_reservable():
+    """Hasta dónde llega la agenda que ve el BOT. `None` si no hay tope.
+
+    El límite vive acá, en la API, y no en el servicio: la pantalla del turnero y la carga a
+    mano tienen que seguir viendo todo el calendario, porque el equipo sí puede tomar una
+    reserva lejana si quiere. Lo que no queremos es que el bot comprometa marzo en diciembre.
+    """
+    from datetime import timedelta
+
+    from django.utils import timezone
+
+    from apps.configuracion.models import ConfiguracionNegocio
+
+    dias = ConfiguracionNegocio.get_solo().agenda_abierta_dias
+    return timezone.localdate() + timedelta(days=int(dias)) if dias else None
+
+
 class DisponibilidadView(ApiKeyLoggedView, APIView):
     """GET /api/v1/disponibilidad/?circuito_id=&fecha=YYYY-MM-DD — la usa n8n para ofrecer horarios."""
 
@@ -20,6 +37,20 @@ class DisponibilidadView(ApiKeyLoggedView, APIView):
             circuito = Circuito.objects.get(pk=data['circuito_id'], activo=True)
         except Circuito.DoesNotExist:
             return Response({'error': 'circuito_not_found'}, status=404)
+
+        tope = _ultimo_dia_reservable()
+        if tope and data['fecha'] > tope:
+            # Mismo formato que un día cerrado, para que el bot lo pueda explicar en vez de
+            # decir un "no hay turnos" seco.
+            return Response({
+                'fecha': data['fecha'].isoformat(),
+                'habilitado': False,
+                'motivo_cierre': 'fuera_de_agenda',
+                'motivo_detalle': f'La agenda está abierta hasta el {tope.strftime("%d/%m/%Y")}.',
+                'turnos': [],
+                'circuito_id': circuito.id,
+                'circuito_nombre': circuito.nombre,
+            })
 
         resultado = disponibilidad_circuito(circuito, data['fecha'])
         resultado['circuito_id'] = circuito.id
@@ -82,12 +113,20 @@ class DisponibilidadRangoView(ApiKeyLoggedView, APIView):
         except Circuito.DoesNotExist:
             return Response({'error': 'circuito_not_found'}, status=404)
 
-        dias = disponibilidad_rango(circuito, desde, hasta, data.get('personas'))
+        # El rango se recorta al tope en vez de rechazarse: si pidió del 1 al 30 de marzo y la
+        # agenda llega hasta el 15 de febrero, contesta vacío y dice hasta cuándo hay.
+        tope = _ultimo_dia_reservable()
+        recortado = bool(tope and hasta > tope)
+        if recortado:
+            hasta = tope
+        dias = disponibilidad_rango(circuito, desde, hasta, data.get('personas')) if desde <= hasta else []
         return Response({
             'circuito_id': circuito.id,
             'circuito_nombre': circuito.nombre,
             'desde': desde.isoformat(),
             'hasta': hasta.isoformat(),
+            'agenda_hasta': tope.isoformat() if tope else None,
+            'recortado_por_agenda': recortado,
             'dias': dias,
         })
 

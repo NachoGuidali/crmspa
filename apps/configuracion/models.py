@@ -80,6 +80,14 @@ class ConfiguracionNegocio(models.Model):
     )
 
     # --- Vouchers de regalo ---
+    agenda_abierta_dias = models.PositiveIntegerField(
+        default=60, verbose_name='Hasta cuántos días adelante se puede reservar',
+        help_text='Cuánto se adelanta la agenda que ve el BOT. Con 60, en diciembre se puede '
+                  'reservar hasta mediados de febrero y marzo todavía no se ofrece. No afecta '
+                  'esta pantalla ni el turnero: el equipo sigue pudiendo cargar a mano una '
+                  'reserva de cualquier fecha. 0 = sin límite.',
+    )
+
     voucher_validez_dias = models.PositiveIntegerField(
         default=60, verbose_name='Validez del voucher (días)',
         help_text='Cuántos días vale un voucher de regalo desde que se compra. Es lo que sale '

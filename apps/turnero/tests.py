@@ -47,3 +47,65 @@ class TurnoYaEmpezadoTest(TestCase):
         turnos = self._turnos(timezone.localdate() + timedelta(days=1))
         self.assertFalse(turnos['Turno mañana']['bloqueado'])
         self.assertFalse(turnos['Turno tarde']['bloqueado'])
+
+
+class AgendaAbiertaTest(TestCase):
+    """El bot no compromete fechas lejanas; el equipo sí puede cargarlas a mano.
+
+    El límite vive en la API que consume el bot, no en el servicio, justamente para que la
+    pantalla del turnero siga mostrando el calendario entero.
+    """
+
+    def setUp(self):
+        from apps.configuracion.models import ConfiguracionNegocio
+        from apps.integraciones.models import ApiKey
+
+        self.circuito = Circuito.objects.create(
+            nombre='Spa Grupal Clásico', capacidad_minima=3, capacidad_maxima=8,
+            sena_valor=50, precio_semana=148000, precio_finde=160500)
+        Turno.objects.create(nombre='Turno mañana', hora_inicio=time(11), hora_fin=time(16),
+                             dias_aplicables=[0, 1, 2, 3, 4, 5, 6])
+        config = ConfiguracionNegocio.get_solo()
+        config.agenda_abierta_dias = 60
+        config.dias_laborables = [0, 1, 2, 3, 4, 5, 6]
+        config.save()
+        self.key = ApiKey.objects.create(nombre='bot', activa=True)
+        self.cab = {'HTTP_X_API_KEY': str(self.key.key)}
+
+    def _dia(self, dias):
+        fecha = timezone.localdate() + timedelta(days=dias)
+        r = self.client.get('/api/v1/disponibilidad/',
+                            {'circuito_id': self.circuito.id, 'fecha': fecha.isoformat()}, **self.cab)
+        return r.json()
+
+    def test_dentro_de_la_agenda_se_ofrece(self):
+        self.assertTrue(self._dia(30)['habilitado'])
+
+    def test_mas_alla_del_tope_no_se_ofrece(self):
+        d = self._dia(90)
+        self.assertFalse(d['habilitado'])
+        self.assertEqual(d['motivo_cierre'], 'fuera_de_agenda')
+        self.assertEqual(d['turnos'], [])
+
+    def test_el_rango_se_recorta_y_lo_dice(self):
+        desde = timezone.localdate() + timedelta(days=50)
+        hasta = timezone.localdate() + timedelta(days=90)
+        r = self.client.get('/api/v1/disponibilidad/rango/',
+                            {'circuito_id': self.circuito.id, 'desde': desde.isoformat(),
+                             'hasta': hasta.isoformat()}, **self.cab).json()
+        self.assertTrue(r['recortado_por_agenda'])
+        self.assertEqual(r['hasta'], (timezone.localdate() + timedelta(days=60)).isoformat())
+
+    def test_el_turnero_del_crm_sigue_viendo_todo(self):
+        from apps.turnero.services import disponibilidad_circuito
+
+        lejos = timezone.localdate() + timedelta(days=120)
+        self.assertTrue(disponibilidad_circuito(self.circuito, lejos)['habilitado'])
+
+    def test_en_cero_no_hay_tope(self):
+        from apps.configuracion.models import ConfiguracionNegocio
+
+        config = ConfiguracionNegocio.get_solo()
+        config.agenda_abierta_dias = 0
+        config.save()
+        self.assertTrue(self._dia(300)['habilitado'])
