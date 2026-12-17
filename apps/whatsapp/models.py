@@ -181,8 +181,10 @@ class Conversacion(models.Model):
         # resuelva contra lo ofrecido y no contra el próximo domingo del calendario.
         'dias_ofrecidos',
         # El turno elegido, con su horario, para poder repetirlo en el resumen sin depender
-        # de qué nodo del flujo corrió en esta pasada.
-        'turno_nombre', 'turno_horario',
+        # de qué nodo del flujo corrió en esta pasada. `turno_id` es el del CRM, y se guarda
+        # para poder crear la reserva en el momento en que la persona confirma, sin volver a
+        # consultar la agenda.
+        'turno_nombre', 'turno_horario', 'turno_id',
         # Qué circuitos ya se describieron en esta charla. Sin esto el bot repetía la
         # descripción completa cada vez que se mencionaba un circuito, aunque la acabara de
         # mandar: 25 líneas de información que la persona ya tenía.

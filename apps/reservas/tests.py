@@ -1041,3 +1041,73 @@ class ReservaNaceAlConfirmarTest(TestCase):
                 telefono='+5491199998888', nombre_contacto='Otro',
                 circuito_id=self.circuito.id, turno_id=self.turno.id, fecha=self.fecha,
                 cantidad_personas=2, medio_pago='transferencia')
+
+
+class CambiaAntesDeTransferirTest(TestCase):
+    """Confirmó, todavía no transfirió, y cambia algo: se rearma y se suelta la vieja.
+
+    La clave de idempotencia no incluye la cantidad de personas, así que quien confirmaba para
+    4, decía "somos 5" y volvía a confirmar recibía la MISMA reserva con el precio de 4:
+    pagaba de menos y el spa se enteraba el día del turno.
+    """
+
+    def setUp(self):
+        from apps.configuracion.models import ConfiguracionNegocio
+        from apps.whatsapp.models import ConfiguracionWhatsApp
+
+        ConfiguracionWhatsApp.objects.create(pk=1)
+        config = ConfiguracionNegocio.get_solo()
+        config.plazo_pago_sena_horas = 2
+        config.dias_laborables = [0, 1, 2, 3, 4, 5, 6]
+        config.reserva_exclusiva_por_turno = False
+        config.save()
+        self.circuito = Circuito.objects.create(
+            nombre='Spa Grupal Premium', capacidad_minima=3, capacidad_maxima=8,
+            sena_valor=50, precio_semana=656000, precio_finde=704000)
+        self.manana = Turno.objects.create(
+            nombre='Turno mañana', hora_inicio=time(11), hora_fin=time(16),
+            dias_aplicables=[0, 1, 2, 3, 4, 5, 6])
+        self.tarde = Turno.objects.create(
+            nombre='Turno tarde', hora_inicio=time(16, 30), hora_fin=time(21, 30),
+            dias_aplicables=[0, 1, 2, 3, 4, 5, 6])
+        self.fecha = timezone.localdate() + timedelta(days=20)
+
+    def _crear(self, personas=4, turno=None, fecha=None):
+        from apps.reservas import services
+
+        turno = turno or self.manana
+        fecha = fecha or self.fecha
+        return services.crear_reserva_bot(
+            telefono='+5491157345420', nombre_contacto='Carla', circuito_id=self.circuito.id,
+            turno_id=turno.id, fecha=fecha, cantidad_personas=personas,
+            medio_pago='transferencia',
+            idempotency_key=f'res-5491157345420-{fecha}-{self.circuito.id}-{turno.id}')
+
+    def test_cambiar_la_cantidad_rearma_la_reserva(self):
+        vieja = self._crear(personas=4)
+        nueva = self._crear(personas=5)
+        vieja.refresh_from_db()
+        self.assertNotEqual(vieja.pk, nueva.pk, 'tiene que ser una reserva nueva')
+        self.assertEqual(nueva.cantidad_personas, 5)
+        self.assertEqual(vieja.estado, Reserva.Estado.CANCELADO, 'la vieja se suelta')
+
+    def test_confirmar_lo_mismo_dos_veces_no_duplica(self):
+        una = self._crear(personas=4)
+        otra = self._crear(personas=4)
+        self.assertEqual(una.pk, otra.pk)
+
+    def test_cambiar_de_turno_libera_el_anterior(self):
+        vieja = self._crear(turno=self.manana)
+        nueva = self._crear(turno=self.tarde)
+        vieja.refresh_from_db()
+        self.assertNotEqual(vieja.pk, nueva.pk)
+        self.assertEqual(vieja.estado, Reserva.Estado.CANCELADO)
+        self.assertFalse(Reserva.objects.ocupando_cupo().filter(pk=vieja.pk).exists())
+
+    def test_una_reserva_ya_pagada_no_se_toca(self):
+        pagada = self._crear(personas=4)
+        pagada.estado = Reserva.Estado.CONFIRMADO
+        pagada.save(update_fields=['estado'])
+        self._crear(personas=5, turno=self.tarde)
+        pagada.refresh_from_db()
+        self.assertEqual(pagada.estado, Reserva.Estado.CONFIRMADO, 'jamás se cancela una pagada')

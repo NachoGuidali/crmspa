@@ -173,6 +173,48 @@ def crear_reserva(
     return reserva
 
 
+def _mismos_datos(reserva, cantidad_personas, extras):
+    """¿La reserva que ya existe es por lo mismo que está pidiendo ahora?
+
+    La clave de idempotencia no incluye la cantidad de personas (es teléfono+fecha+circuito+
+    turno), así que alguien que confirma para 4, antes de transferir dice "somos 5" y vuelve a
+    confirmar, recibía la MISMA reserva con el precio de 4. Terminaba pagando de menos y el
+    spa se enteraba el día del turno.
+    """
+    if int(reserva.cantidad_personas or 0) != int(cantidad_personas or 0):
+        return False
+    pedidos = {(int(e.get('extra_id')), int(e.get('cantidad') or 1)) for e in (extras or [])}
+    actuales = {(re_.extra_id, int(re_.cantidad or 1)) for re_ in reserva.extras.all()}
+    return pedidos == actuales
+
+
+def _liberar_para_rearmar(reserva):
+    """Cancela el hold y le saca la clave de idempotencia, para que la reserva nueva la use.
+
+    Sin soltar la clave, la búsqueda siguiente volvía a encontrar esta misma reserva (ya
+    cancelada) y la devolvía como si fuera la buena.
+    """
+    cancelar_reserva(reserva, motivo='Cambió los datos antes de transferir')
+    if reserva.idempotency_key:
+        reserva.idempotency_key = None
+        reserva.save(update_fields=['idempotency_key'])
+
+
+def _soltar_holds_viejos(telefono, excepto_id=None):
+    """Cancela los holds sin pagar que esa persona dejó por el camino.
+
+    Si cambió de fecha o de turno después de confirmar, la reserva anterior quedaba tomando un
+    lugar que ya nadie quería hasta que se venciera el plazo. Solo toca reservas del bot que
+    están esperando la seña: nunca una pagada, nunca una confirmada.
+    """
+    viejas = (Reserva.objects.filter(
+        contacto__telefono=telefono, origen=Reserva.Origen.WHATSAPP_BOT,
+        estado=Reserva.Estado.PENDIENTE_SENA, fecha__gte=timezone.localdate())
+        .exclude(pk=excepto_id))
+    for vieja in viejas:
+        cancelar_reserva(vieja, motivo='Cambió los datos antes de transferir')
+
+
 def _tomar_comprobante(reserva, comprobante, telefono):
     """La reserva ya existía (nació al confirmar el resumen) y ahora llega el comprobante.
 
@@ -357,7 +399,11 @@ def crear_reserva_bot(*, telefono, nombre_contacto, circuito_id, turno_id, fecha
     if key:
         existente = Reserva.objects.filter(idempotency_key=key).first()
         if existente is not None:
-            return _tomar_comprobante(existente, comprobante, telefono_norm)
+            if comprobante is None and existente.estado == Reserva.Estado.PENDIENTE_SENA \
+                    and not _mismos_datos(existente, cantidad_personas, extras):
+                _liberar_para_rearmar(existente)
+            else:
+                return _tomar_comprobante(existente, comprobante, telefono_norm)
 
     # El lock del slot se toma ACÁ, antes de buscar duplicados, y no solo dentro de
     # crear_reserva: si no, dos POST idénticos concurrentes leen los dos "no hay duplicado"
@@ -371,11 +417,19 @@ def crear_reserva_bot(*, telefono, nombre_contacto, circuito_id, turno_id, fecha
         # Relectura con el lock tomado: el POST gemelo pudo crear la reserva mientras esperábamos.
         existente = Reserva.objects.filter(idempotency_key=key).first()
         if existente is not None:
-            return _tomar_comprobante(existente, comprobante, telefono_norm)
+            if comprobante is None and existente.estado == Reserva.Estado.PENDIENTE_SENA \
+                    and not _mismos_datos(existente, cantidad_personas, extras):
+                _liberar_para_rearmar(existente)
+            else:
+                return _tomar_comprobante(existente, comprobante, telefono_norm)
 
     existente = _reserva_bot_duplicada(telefono_norm, circuito_id, turno_id, fecha)
     if existente is not None:
-        return _tomar_comprobante(existente, comprobante, telefono_norm)
+        if comprobante is None and existente.estado == Reserva.Estado.PENDIENTE_SENA \
+                and not _mismos_datos(existente, cantidad_personas, extras):
+            _liberar_para_rearmar(existente)
+        else:
+            return _tomar_comprobante(existente, comprobante, telefono_norm)
 
     reserva = crear_reserva(
         telefono=telefono, nombre_contacto=nombre_contacto,
@@ -410,6 +464,10 @@ def crear_reserva_bot(*, telefono, nombre_contacto, circuito_id, turno_id, fecha
     # otros medios quedan como pendiente_sena (el que puso crear_reserva)
 
     reserva.save()
+
+    # Si venía de otro intento (cambió la fecha o el turno después de confirmar), ese hold
+    # queda soltando el lugar que ya nadie quiere.
+    _soltar_holds_viejos(telefono_norm, excepto_id=reserva.pk)
 
     datos = avisos.contexto_reserva(reserva)
     avisos.disparar(AvisoInterno.Evento.RESERVA_NUEVA, datos)
