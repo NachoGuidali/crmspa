@@ -666,3 +666,26 @@ def ejecutar_automatizaciones():
             handler(automatizacion)
         except Exception:
             logger.exception('Error ejecutando automatización %s', automatizacion.tipo)
+
+
+@shared_task
+def informe_diario_bot():
+    """Manda por mail las fallas del bot del último día. Lo corre Celery a las 9.
+
+    Si no hay nada, no manda nada: un informe que llega todos los días diciendo "todo bien"
+    se deja de leer en una semana.
+    """
+    from apps.configuracion.tasks import notificar_evento
+
+    from .revision import revisar
+
+    hallazgos = revisar(24)
+    if not hallazgos:
+        return 0
+
+    lineas = [f'{len(hallazgos)} cosa(s) para mirar de las últimas 24 horas:', '']
+    for titulo, quien, telefono in hallazgos:
+        lineas += [f'• {titulo}', f'    {quien} — {telefono}']
+    notificar_evento.delay(f'Revisión del bot: {len(hallazgos)} cosa(s) para mirar',
+                           '\n'.join(lineas))
+    return len(hallazgos)

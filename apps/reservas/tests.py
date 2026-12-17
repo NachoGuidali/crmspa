@@ -978,3 +978,66 @@ class RecordatorioConDatosUtilesTest(TestCase):
         self.assertIn('Ruta 3 km 42', texto)
         self.assertIn('https://maps.app.goo.gl/ejemplo', texto)
         self.assertNotIn('{{', texto, 'no puede quedar ninguna variable sin completar')
+
+
+class ReservaNaceAlConfirmarTest(TestCase):
+    """La reserva existe desde que la persona confirma, no desde que manda la foto.
+
+    Hasta el 17/12/2026 nacía con el comprobante: entre confirmar y pagar, en el CRM no había
+    nada. Si algo se perdía en el medio la venta se caía entera —pasó con Valentina, Carla y
+    Damián en diez días— y además el turno quedaba libre para que lo tomara otro.
+    """
+
+    def setUp(self):
+        from apps.configuracion.models import ConfiguracionNegocio
+        from apps.whatsapp.models import ConfiguracionWhatsApp
+
+        ConfiguracionWhatsApp.objects.create(pk=1)
+        config = ConfiguracionNegocio.get_solo()
+        config.plazo_pago_sena_horas = 2
+        config.dias_laborables = [0, 1, 2, 3, 4, 5, 6]
+        config.save()
+        self.circuito = Circuito.objects.create(
+            nombre='Spa de Parejas Premium', capacidad_minima=2, capacidad_maxima=2,
+            sena_valor=50, precio_semana=356000, precio_finde=390000)
+        self.turno = Turno.objects.create(
+            nombre='Turno tarde', hora_inicio=time(16, 30), hora_fin=time(21, 30),
+            dias_aplicables=[0, 1, 2, 3, 4, 5, 6])
+        self.fecha = timezone.localdate() + timedelta(days=20)
+
+    def _crear(self, telefono='+5491161854214', comprobante=None, key=None):
+        from apps.reservas import services
+
+        return services.crear_reserva_bot(
+            telefono=telefono, nombre_contacto='Damián', circuito_id=self.circuito.id,
+            turno_id=self.turno.id, fecha=self.fecha, cantidad_personas=2,
+            medio_pago='transferencia', comprobante=comprobante, idempotency_key=key)
+
+    def test_al_confirmar_queda_con_el_cupo_tomado_y_un_plazo(self):
+        r = self._crear()
+        self.assertEqual(r.estado, Reserva.Estado.PENDIENTE_SENA)
+        self.assertIsNotNone(r.vencimiento_sena, 'sin vencimiento el hold no se libera solo')
+        self.assertTrue(Reserva.objects.ocupando_cupo().filter(pk=r.pk).exists(),
+                        'el turno tiene que quedar tomado mientras transfiere')
+
+    def test_el_comprobante_se_pega_a_la_que_ya_existe(self):
+        r = self._crear(key='abc')
+        foto = SimpleUploadedFile('comprobante.jpg', b'x', content_type='image/jpeg')
+        r2 = self._crear(comprobante=foto, key='abc')
+        self.assertEqual(r.pk, r2.pk, 'no se crea una segunda reserva')
+        self.assertEqual(r2.estado, Reserva.Estado.PENDIENTE_APROBACION)
+        self.assertTrue(r2.comprobante)
+
+    def test_si_viene_con_comprobante_de_una_sigue_igual(self):
+        r = self._crear(comprobante=SimpleUploadedFile('c.jpg', b'x', content_type='image/jpeg'))
+        self.assertEqual(r.estado, Reserva.Estado.PENDIENTE_APROBACION)
+
+    def test_el_turno_no_se_lo_puede_llevar_otro(self):
+        from apps.reservas import services
+
+        self._crear()
+        with self.assertRaises(Exception):
+            services.crear_reserva_bot(
+                telefono='+5491199998888', nombre_contacto='Otro',
+                circuito_id=self.circuito.id, turno_id=self.turno.id, fecha=self.fecha,
+                cantidad_personas=2, medio_pago='transferencia')

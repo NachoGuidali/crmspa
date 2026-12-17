@@ -173,6 +173,28 @@ def crear_reserva(
     return reserva
 
 
+def _tomar_comprobante(reserva, comprobante, telefono):
+    """La reserva ya existía (nació al confirmar el resumen) y ahora llega el comprobante.
+
+    Hasta el 17/12/2026 la reserva nacía recién con la foto: entre que la persona confirmaba y
+    pagaba, en el CRM no había NADA. Si algo se perdía en el medio —y se perdió tres veces en
+    diez días— la venta se caía entera, y además el turno quedaba libre para que lo tomara
+    otro. Ahora la reserva nace al confirmar, con hold, y acá solo se le pega el comprobante.
+    """
+    if reserva.estado not in Reserva.ESTADOS_HOLD_TEMPORAL:
+        return reserva
+    if comprobante is None:
+        comprobante = _ultimo_comprobante_del_cliente(telefono)
+    if comprobante is None:
+        return reserva
+
+    reserva.comprobante = comprobante
+    reserva.estado = Reserva.Estado.PENDIENTE_APROBACION
+    reserva.save(update_fields=['comprobante', 'estado'])
+    avisos.disparar(AvisoInterno.Evento.COMPROBANTE_POR_VERIFICAR, avisos.contexto_reserva(reserva))
+    return reserva
+
+
 def _reserva_bot_duplicada(telefono, circuito_id, turno_id, fecha):
     """Red de contención para cuando n8n reintenta POST /reservas/bot/ (timeout, retry) sin
     mandar `idempotency_key`: si ya hay una reserva del bot para el mismo
@@ -335,7 +357,7 @@ def crear_reserva_bot(*, telefono, nombre_contacto, circuito_id, turno_id, fecha
     if key:
         existente = Reserva.objects.filter(idempotency_key=key).first()
         if existente is not None:
-            return existente
+            return _tomar_comprobante(existente, comprobante, telefono_norm)
 
     # El lock del slot se toma ACÁ, antes de buscar duplicados, y no solo dentro de
     # crear_reserva: si no, dos POST idénticos concurrentes leen los dos "no hay duplicado"
@@ -349,11 +371,11 @@ def crear_reserva_bot(*, telefono, nombre_contacto, circuito_id, turno_id, fecha
         # Relectura con el lock tomado: el POST gemelo pudo crear la reserva mientras esperábamos.
         existente = Reserva.objects.filter(idempotency_key=key).first()
         if existente is not None:
-            return existente
+            return _tomar_comprobante(existente, comprobante, telefono_norm)
 
     existente = _reserva_bot_duplicada(telefono_norm, circuito_id, turno_id, fecha)
     if existente is not None:
-        return existente
+        return _tomar_comprobante(existente, comprobante, telefono_norm)
 
     reserva = crear_reserva(
         telefono=telefono, nombre_contacto=nombre_contacto,
@@ -366,13 +388,22 @@ def crear_reserva_bot(*, telefono, nombre_contacto, circuito_id, turno_id, fecha
     reserva.medio_pago = medio_pago or ''
 
     if medio_pago == Reserva.MedioPago.TRANSFERENCIA:
-        reserva.estado = Reserva.Estado.PENDIENTE_APROBACION
         if comprobante is None:
-            # El bot no lo mandó: buscamos la última imagen que mandó el cliente. Sin esto la
-            # reserva llega a "pendiente de aprobación" sin nada que aprobar.
+            # El bot no lo mandó: buscamos la última imagen que mandó el cliente.
             comprobante = _ultimo_comprobante_del_cliente(telefono_norm)
         if comprobante is not None:
+            reserva.estado = Reserva.Estado.PENDIENTE_APROBACION
             reserva.comprobante = comprobante
+        else:
+            # Todavía no pagó: la reserva nace con el cupo TOMADO y un plazo para transferir.
+            # Es lo que evita que el turno se lo lleve otro mientras hace la transferencia, y
+            # lo que hace que el reclamo de seña la persiga sola si no paga. Si el plazo vence,
+            # el cupo se libera y la reserva se cancela, sin que nadie tenga que acordarse.
+            from apps.configuracion.models import ConfiguracionNegocio
+
+            horas = ConfiguracionNegocio.get_solo().plazo_pago_sena_horas or 2
+            reserva.estado = Reserva.Estado.PENDIENTE_SENA
+            reserva.vencimiento_sena = timezone.now() + timedelta(hours=int(horas))
     elif medio_pago == Reserva.MedioPago.MERCADO_PAGO:
         reserva.estado = Reserva.Estado.PENDIENTE_PAGO
         reserva.link_pago = link_pago or ''
