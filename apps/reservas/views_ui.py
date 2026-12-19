@@ -379,10 +379,19 @@ def cancelar(request, pk):
 @login_required
 @require_POST
 def aprobar(request, pk):
-    """Aprueba una reserva (transferencia verificada por el staff) → confirmada + avisa al bot."""
+    """Aprueba una reserva (transferencia verificada por el staff) → confirmada + avisa al bot.
+
+    `pendiente_sena` entra acá desde el 19/12/2026. Ese estado nació con el bot creando la
+    reserva al confirmar el resumen, pero la ficha no lo contemplaba: el botón de aprobar no
+    aparecía y la vista lo habría rechazado igual, así que una reserva del bot no se podía
+    confirmar desde el CRM. Lo único que ofrecía la pantalla era "Registrar cobro", que entra
+    como SALDO: la reserva de Daniela Verdugo terminó con la seña cargada como saldo y, al
+    confirmarla después, con el 100% pagado. `confirmar_reserva` ya registra la seña sola.
+    """
     from django.contrib import messages
     reserva = get_object_or_404(Reserva, pk=pk)
-    if reserva.estado in (Reserva.Estado.PENDIENTE_APROBACION, Reserva.Estado.PENDIENTE_PAGO):
+    if reserva.estado in (Reserva.Estado.PENDIENTE_APROBACION, Reserva.Estado.PENDIENTE_PAGO,
+                          Reserva.Estado.PENDIENTE_SENA):
         try:
             services.confirmar_reserva(reserva)
             messages.success(request, 'Reserva confirmada. Se le avisó al bot para notificar al cliente.')
@@ -393,7 +402,7 @@ def aprobar(request, pk):
                 f'devolverle la seña.'
             )
     else:
-        messages.error(request, 'Esta reserva no está pendiente de aprobación.')
+        messages.error(request, 'Esta reserva no está esperando confirmación.')
     return redirect('reservas:detalle', pk=pk)
 
 

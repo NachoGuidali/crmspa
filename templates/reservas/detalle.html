@@ -66,7 +66,13 @@
     </form>
   </div>
 
-  {% if reserva.saldo > 0 %}
+  {% comment %}
+    En `pendiente_sena` todavía no pagó nada, así que "Falta cobrar" muestra el total entero
+    y "Registrar cobro" lo carga como SALDO. Fiorella cayó justo ahí el 19/12/2026: era el
+    único botón de plata que ofrecía la pantalla. Mientras la seña no esté registrada, la
+    única acción correcta es "Registrar seña y confirmar", acá abajo.
+  {% endcomment %}
+  {% if reserva.saldo > 0 and reserva.estado != 'pendiente_sena' %}
   <div style="margin-top:14px; border-top:1px solid var(--border,#ddd); padding-top:12px;">
     <p style="font-size:.88rem; margin:0 0 8px;">
       <strong>Falta cobrar:</strong>
@@ -90,10 +96,18 @@
   </div>
   {% endif %}
 
-  {% if reserva.estado == 'pendiente_aprobacion' or reserva.estado == 'pendiente_pago' %}
+  {% if reserva.estado == 'pendiente_aprobacion' or reserva.estado == 'pendiente_pago' or reserva.estado == 'pendiente_sena' %}
   <form method="post" action="{% url 'reservas:aprobar' reserva.pk %}" style="margin-top:14px;">
     {% csrf_token %}
-    <button type="submit" class="btn" style="background:#1f8a4c;" onclick="return confirm('¿Confirmar esta reserva? Se le avisará al bot para notificar al cliente.')">✓ Aprobar y confirmar</button>
+    {% if reserva.estado == 'pendiente_sena' %}
+      <button type="submit" class="btn" style="background:#1f8a4c;" onclick="return confirm('¿Registrar la seña de ${{ reserva.monto_sena|floatformat:0 }} y confirmar la reserva? Se le avisará al cliente.')">✓ Registrar seña y confirmar</button>
+      <div style="font-size:.74rem; color:var(--text-muted); margin-top:4px;">
+        Registra ${{ reserva.monto_sena|floatformat:0 }} como <strong>seña</strong> y deja ${{ reserva.monto_sena|floatformat:0 }} de saldo
+        para el día del turno. No uses "Registrar cobro" para esto: eso entra como saldo.
+      </div>
+    {% else %}
+      <button type="submit" class="btn" style="background:#1f8a4c;" onclick="return confirm('¿Confirmar esta reserva? Se le avisará al bot para notificar al cliente.')">✓ Aprobar y confirmar</button>
+    {% endif %}
   </form>
   {% endif %}
 </div>
