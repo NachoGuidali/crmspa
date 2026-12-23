@@ -146,6 +146,18 @@ class Reserva(models.Model):
         return f'{self.contacto.nombre} — {self.circuito.nombre} — {self.fecha}'
 
     @property
+    def horario(self):
+        """El horario que se le dice al cliente: el turno recortado a la duracion del circuito.
+
+        Ver `Circuito.fin_en`. Todo lo que sale hacia afuera —confirmacion, recordatorios,
+        avisos al equipo, comprobante— tiene que usar esto y no `turno.hora_fin`, que es la
+        franja del spa y no lo que esta persona reservo.
+        """
+        if self.turno is None:
+            return ''
+        return self.circuito.horario_en(self.turno)
+
+    @property
     def extras_total(self):
         """Suma de los extras/opcionales cargados a la reserva."""
         return sum((e.subtotal for e in self.extras.all()), 0)

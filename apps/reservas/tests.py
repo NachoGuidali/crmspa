@@ -948,8 +948,10 @@ class RecordatorioConDatosUtilesTest(TestCase):
 
         self.contacto = Contacto.objects.create(nombre='Ana', telefono='+5491155551234')
         circuito = Circuito.objects.create(
+            # La duración importa: el horario del mensaje es el de la experiencia y no el
+            # de la franja del turno (ver Circuito.fin_en). El Premium son las 5 h enteras.
             nombre='Spa de Parejas Premium', capacidad_maxima=2, sena_valor=50,
-            precio_semana=178000, precio_finde=195000)
+            duracion_minutos=300, precio_semana=178000, precio_finde=195000)
         turno = Turno.objects.create(nombre='Turno mañana', hora_inicio=time(11, 0),
                                      hora_fin=time(16, 0))
         self.reserva = Reserva.objects.create(

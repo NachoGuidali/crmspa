@@ -1,3 +1,4 @@
+from datetime import date, datetime, timedelta
 from decimal import Decimal
 
 from django.db import models
@@ -64,6 +65,32 @@ class Circuito(models.Model):
 
     def __str__(self):
         return self.nombre
+
+    def fin_en(self, turno):
+        """A que hora termina ESTA experiencia dentro de la ventana del turno.
+
+        El turno es la franja que abre el spa —el tarde va de 16:30 a 21:30— y NO la duracion
+        de lo que se reserva. El Spa de Parejas Clasico dura 4 h: empieza 16:30 y termina
+        20:30. Decirle 21:30 es prometerle una hora que no le corresponde, y el reclamo llega
+        el dia del spa, con la persona ya adentro y el mensaje nuestro en la mano.
+
+        Nunca devuelve mas que el cierre del turno: si alguien carga una duracion mas larga
+        que la franja, manda la franja. No prometemos mas de lo que el spa tiene abierto.
+        """
+        if turno is None:
+            return None
+        inicio = datetime.combine(date(2000, 1, 1), turno.hora_inicio)
+        fin = inicio + timedelta(minutes=self.duracion_minutos or 0)
+        if fin.date() != inicio.date():
+            # Se paso de la medianoche: la duracion cargada no tiene sentido para este turno.
+            return turno.hora_fin
+        return min(fin.time(), turno.hora_fin)
+
+    def horario_en(self, turno):
+        """El horario real de esta experiencia en ese turno, listo para mostrar."""
+        if turno is None:
+            return ''
+        return f'{turno.hora_inicio:%H:%M} a {self.fin_en(turno):%H:%M}'
 
     def incluye_items(self):
         """La lista de `incluye` como ítems, sin líneas vacías ni viñetas escritas a mano."""

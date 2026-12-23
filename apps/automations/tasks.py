@@ -147,8 +147,8 @@ def _enviar_a_reserva(automatizacion, reserva, contexto_extra=None):
         'turno': reserva.turno.nombre if reserva.turno else '',
         # El nombre del turno es solo "Turno mañana": el horario hay que decirlo aparte, que
         # es lo que la persona necesita el día antes.
-        'horario': (f'{reserva.turno.hora_inicio:%H:%M} a {reserva.turno.hora_fin:%H:%M}'
-                    if reserva.turno else ''),
+        # Recortado a la duracion del circuito, no la franja del turno (ver Reserva.horario).
+        'horario': reserva.horario,
         'personas': str(reserva.cantidad_personas or ''),
         'monto_sena': _plata(reserva.monto_sena),
         'saldo': _plata(reserva.saldo),

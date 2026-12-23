@@ -103,7 +103,7 @@ def contexto_reserva(reserva, **extra):
         # En palabras, que es como se lee de un vistazo en el WhatsApp del equipo.
         'fecha_larga': f'{DIAS[f.weekday()]} {f.day} de {MESES[f.month]}',
         'turno': turno.nombre if turno else '',
-        'horario': f'{turno.hora_inicio:%H:%M} a {turno.hora_fin:%H:%M}' if turno else '',
+        'horario': reserva.horario,
         'personas': reserva.cantidad_personas,
         'total': plata(reserva.total),
         'sena': plata(reserva.monto_sena) if reserva.monto_sena else '',

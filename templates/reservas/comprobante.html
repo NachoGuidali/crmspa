@@ -36,7 +36,7 @@
       <div class="fila"><strong>Teléfono</strong><span>{{ reserva.contacto.telefono }}</span></div>
       <div class="fila"><strong>Circuito</strong><span>{{ reserva.circuito.nombre }}</span></div>
       <div class="fila"><strong>Fecha</strong><span>{{ reserva.fecha|date:"l d/m/Y" }}</span></div>
-      <div class="fila"><strong>Turno</strong><span>{{ reserva.turno.nombre }} ({{ reserva.turno.hora_inicio|time:"H:i" }}–{{ reserva.turno.hora_fin|time:"H:i" }})</span></div>
+      <div class="fila"><strong>Turno</strong><span>{{ reserva.turno.nombre }} ({{ reserva.horario }})</span></div>
       <div class="fila"><strong>Personas</strong><span>{{ reserva.cantidad_personas }}</span></div>
       <div class="fila"><strong>Estado</strong><span>{{ reserva.get_estado_display }}</span></div>
 

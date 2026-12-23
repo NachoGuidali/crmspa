@@ -322,7 +322,7 @@ class ReservaBuscarView(ApiKeyLoggedView, APIView):
             'fecha': r.fecha.isoformat(),
             'turno_nombre': r.turno.nombre,
             'hora_inicio': r.turno.hora_inicio.strftime('%H:%M'),
-            'hora_fin': r.turno.hora_fin.strftime('%H:%M'),
+            'hora_fin': r.circuito.fin_en(r.turno).strftime('%H:%M'),
             'circuito_nombre': r.circuito.nombre,
             'cantidad_personas': r.cantidad_personas,
             'contacto_nombre': r.contacto.nombre,

@@ -156,7 +156,10 @@ def disponibilidad_circuito(circuito, fecha):
             'turno_id': turno.id,
             'turno_nombre': turno.nombre,
             'hora_inicio': turno.hora_inicio.strftime('%H:%M'),
-            'hora_fin': turno.hora_fin.strftime('%H:%M'),
+            # El fin de ESTA experiencia, no el de la franja: de aca sale el "16:30 a 21:30"
+            # que el bot le repite a la persona y que despues termina en el resumen y en la
+            # confirmacion. Ver Circuito.fin_en.
+            'hora_fin': circuito.fin_en(turno).strftime('%H:%M'),
             'cupo_total': circuito.capacidad_maxima,
             'cupo_ocupado': cupo_ocupado,
             'cupo_disponible': cupo_disponible,

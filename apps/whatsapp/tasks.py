@@ -132,7 +132,9 @@ def _contexto_confirmacion(reserva):
         'fecha': fecha,
         'turno': reserva.turno.nombre,
         'hora_inicio': reserva.turno.hora_inicio.strftime('%H:%M'),
-        'hora_fin': reserva.turno.hora_fin.strftime('%H:%M'),
+        # El fin REAL de esta experiencia, no el cierre del turno: el Parejas Clasico dura
+        # 4 h y termina 20:30 aunque el turno tarde vaya hasta las 21:30.
+        'hora_fin': reserva.circuito.fin_en(reserva.turno).strftime('%H:%M'),
         # Resuelto acá y no en la plantilla: "1 personas" queda mal y el dueño no tiene
         # forma de poner un condicional en el texto.
         'personas': f'{personas} persona' if personas == 1 else f'{personas} personas',
