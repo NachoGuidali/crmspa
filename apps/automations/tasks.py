@@ -150,6 +150,16 @@ def _enviar_a_reserva(automatizacion, reserva, contexto_extra=None):
         # Recortado a la duracion del circuito, no la franja del turno (ver Reserva.horario).
         'horario': reserva.horario,
         'personas': str(reserva.cantidad_personas or ''),
+        # Resueltas acá y no en la plantilla, porque el texto no admite condicionales y el
+        # dueño no tiene forma de escribir uno:
+        #   - "1 personas" queda mal.
+        #   - El saldo puede ser CERO (una reserva pagada entera, o canjeada con un voucher
+        #     de regalo): "queda un saldo de $0" a alguien que ya pagó es una llamada de
+        #     teléfono asegurada. En ese caso el bloque sale vacío y no deja ni el renglón.
+        'personas_texto': ('1 persona' if reserva.cantidad_personas == 1
+                           else f'{reserva.cantidad_personas} personas'),
+        'bloque_saldo': (f'\nQueda un saldo de *{_plata(reserva.saldo)}*, que se abona el día del spa.'
+                         if reserva.saldo > 0 else ''),
         'monto_sena': _plata(reserva.monto_sena),
         'saldo': _plata(reserva.saldo),
         'direccion': _config_negocio().direccion or '',
