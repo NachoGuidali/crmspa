@@ -32,7 +32,10 @@ def resumen(desde, hasta):
     reservas_periodo = Reserva.objects.filter(fecha__gte=desde, fecha__lte=hasta)
     pagos_periodo = Pago.objects.filter(fecha__date__gte=desde, fecha__date__lte=hasta)
 
-    ingresos_totales = pagos_periodo.aggregate(t=Sum('monto'))['t'] or 0
+    # Los vouchers de regalo se suman aparte: no son `Pago` porque todavía no hay reserva.
+    vouchers_vendidos = cobros_de_vouchers(desde, hasta)
+    ingresos_totales = ((pagos_periodo.aggregate(t=Sum('monto'))['t'] or 0)
+                        + sum(v['monto'] for v in vouchers_vendidos))
 
     # Lo que se va a facturar por los turnos del período, esté cobrado o no. Es la otra
     # lectura de "cuánto vale este mes", y sirve para proyectar.
@@ -49,6 +52,16 @@ def resumen(desde, hasta):
         .annotate(total=Sum('monto'))
         .order_by('-total')
     )
+    # Los vouchers van al circuito que regalaron, en la misma tabla.
+    por_circuito = {r['reserva__circuito__nombre']: r for r in ingresos_por_circuito}
+    for v in vouchers_vendidos:
+        fila = por_circuito.get(v['circuito'])
+        if fila is None:
+            fila = {'reserva__circuito__nombre': v['circuito'], 'total': 0}
+            por_circuito[v['circuito']] = fila
+            ingresos_por_circuito.append(fila)
+        fila['total'] = (fila['total'] or 0) + v['monto']
+    ingresos_por_circuito.sort(key=lambda r: r['total'], reverse=True)
 
     turnos_por_estado = dict(
         reservas_periodo.values_list('estado').annotate(c=Count('id'))
@@ -117,21 +130,72 @@ def periodo_mes_actual():
     return desde, hoy
 
 
+def _fila_cobro(fecha, cliente, telefono, circuito, tipo, medio, monto):
+    """Una línea de caja, venga de una reserva o de la venta de un voucher."""
+    return {'fecha': fecha, 'cliente': cliente, 'telefono': telefono, 'circuito': circuito,
+            'tipo': tipo, 'medio': medio, 'monto': monto}
+
+
+def cobros_de_vouchers(desde, hasta):
+    """Las ventas de vouchers de regalo, contadas como cobros.
+
+    La plata de un voucher entra cuando se VENDE, no cuando se canjea: el regalo se paga
+    completo por adelantado y se puede canjear meses después, o nunca. El día que cuenta es
+    aquel en que el spa verificó la transferencia (`aprobado_at`).
+
+    No son `Pago` porque un `Pago` cuelga de una reserva y cuando se vende el voucher todavía
+    no hay ninguna: la fecha la elige después quien recibe el regalo. Por eso los informes los
+    suman aparte. Al canjearse, la reserva nace con `monto_pagado` puesto pero sin `Pago`, así
+    que la plata no se cuenta dos veces.
+
+    Los cancelados quedan afuera: esa venta se dio de baja.
+    """
+    from apps.vouchers.models import Voucher
+
+    vendidos = (
+        Voucher.objects.filter(aprobado_at__date__gte=desde, aprobado_at__date__lte=hasta)
+        .exclude(estado=Voucher.Estado.CANCELADO)
+        .select_related('circuito')
+        .order_by('aprobado_at')
+    )
+    return [
+        _fila_cobro(
+            v.aprobado_at,
+            v.comprador_nombre or '(sin nombre)',
+            v.comprador_telefono,
+            v.circuito.nombre if v.circuito else '',
+            f'Voucher {v.codigo}',
+            (v.medio_pago or 'transferencia').replace('_', ' ').capitalize(),
+            v.monto,
+        )
+        for v in vendidos
+    ]
+
+
 def caja_del_dia(fecha):
-    """Pagos registrados en una fecha, agrupados por medio de pago (cierre de caja)."""
+    """Lo cobrado en una fecha, agrupado por medio de pago (cierre de caja).
+
+    Incluye los pagos de reservas y las ventas de vouchers de regalo de ese día: las dos cosas
+    son plata que entró, aunque el voucher todavía no tenga una reserva atrás.
+    """
     from apps.reservas.models import Pago
 
-    pagos = (
-        Pago.objects.filter(fecha__date=fecha)
-        .select_related('reserva', 'reserva__contacto')
-        .order_by('fecha')
-    )
+    cobros = [
+        _fila_cobro(p.fecha, p.reserva.contacto.nombre, p.reserva.contacto.telefono,
+                    p.reserva.circuito.nombre, p.get_tipo_display(),
+                    p.get_medio_pago_display(), p.monto)
+        for p in (Pago.objects.filter(fecha__date=fecha)
+                  .select_related('reserva__contacto', 'reserva__circuito').order_by('fecha'))
+    ]
+    cobros += cobros_de_vouchers(fecha, fecha)
+    cobros.sort(key=lambda c: c['fecha'])
+
     por_medio = {}
     total = 0
-    for p in pagos:
-        por_medio[p.get_medio_pago_display()] = por_medio.get(p.get_medio_pago_display(), 0) + p.monto
-        total += p.monto
-    return {'pagos': pagos, 'por_medio': por_medio, 'total': total}
+    for c in cobros:
+        por_medio[c['medio']] = por_medio.get(c['medio'], 0) + c['monto']
+        total += c['monto']
+    return {'pagos': cobros, 'por_medio': por_medio, 'total': total}
 
 
 def saldos_por_cobrar():

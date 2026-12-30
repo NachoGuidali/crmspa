@@ -57,7 +57,6 @@ def caja(request):
 def export_pagos(request):
     if not request.user.es_dueno:
         return redirect('turnero:hoy')
-    from apps.reservas.models import Pago
     fecha_str = request.GET.get('fecha')
     fecha = date.fromisoformat(fecha_str) if fecha_str else timezone.localdate()
 
@@ -66,15 +65,12 @@ def export_pagos(request):
     resp.write('﻿')  # BOM para que Excel abra bien los acentos
     w = csv.writer(resp)
     w.writerow(['Fecha', 'Hora', 'Cliente', 'Teléfono', 'Circuito', 'Tipo', 'Medio de pago', 'Monto'])
-    pagos = (
-        Pago.objects.filter(fecha__date=fecha)
-        .select_related('reserva__contacto', 'reserva__circuito').order_by('fecha')
-    )
-    for p in pagos:
+    # Las mismas filas que muestra la pantalla: pagos de reservas y ventas de vouchers.
+    for p in services.caja_del_dia(fecha)['pagos']:
         w.writerow([
-            fecha.isoformat(), p.fecha.strftime('%H:%M'),
-            p.reserva.contacto.nombre, p.reserva.contacto.telefono,
-            p.reserva.circuito.nombre, p.get_tipo_display(), p.get_medio_pago_display(), p.monto,
+            fecha.isoformat(), timezone.localtime(p['fecha']).strftime('%H:%M'),
+            p['cliente'], p['telefono'],
+            p['circuito'], p['tipo'], p['medio'], p['monto'],
         ])
     return resp
 

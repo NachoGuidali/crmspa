@@ -34,9 +34,9 @@
         {% for p in caja.pagos %}
         <tr>
           <td>{{ p.fecha|time:"H:i" }}</td>
-          <td>{{ p.reserva.contacto.nombre }}</td>
-          <td>{{ p.get_tipo_display }}</td>
-          <td>{{ p.get_medio_pago_display }}</td>
+          <td>{{ p.cliente }}</td>
+          <td>{{ p.tipo }}</td>
+          <td>{{ p.medio }}</td>
           <td>${{ p.monto|floatformat:0 }}</td>
         </tr>
         {% empty %}<tr><td colspan="5" style="color:var(--text-muted);">—</td></tr>{% endfor %}
