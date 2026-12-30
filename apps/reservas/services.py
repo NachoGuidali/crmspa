@@ -538,11 +538,14 @@ def _reactivar_bot(reserva):
     conv.save(update_fields=['estado_bot', 'bot_activo'])
 
 
-def _avisar_reserva_confirmada(reserva):
+def avisar_reserva_confirmada(reserva):
     """Todo lo que pasa cuando una reserva queda confirmada, venga del camino que venga.
 
-    Vive en una sola función porque hay tres puertas de entrada (staff aprueba comprobante,
-    Mercado Pago acredita, alguien cobra la seña a mano) y las tres tienen que avisar igual.
+    Vive en una sola función porque hay CUATRO puertas de entrada (staff aprueba comprobante,
+    Mercado Pago acredita, alguien cobra la seña a mano, se canjea un voucher de regalo) y
+    las cuatro tienen que avisar igual. El canje era la que faltaba: hasta el 30/12/2026
+    escribía el estado a mano y la persona no recibía absolutamente nada --ni la
+    confirmación, ni cómo llegar, ni el horario-- y el equipo tampoco se enteraba.
 
     Son tres avisos distintos con destinatarios distintos:
       1. Al CLIENTE, por WhatsApp: la confirmación con los datos y cómo llegar.
@@ -624,7 +627,7 @@ def confirmar_reserva(reserva, monto_sena=None):
         campos.append('sena_pagada_at')
     _registrar_sena_acreditada(reserva, monto_sena)
     reserva.save(update_fields=campos)
-    _avisar_reserva_confirmada(reserva)
+    avisar_reserva_confirmada(reserva)
     return reserva
 
 
@@ -648,7 +651,7 @@ def confirmar_sena(reserva, monto, medio_pago):
         reserva.estado = Reserva.Estado.CONFIRMADO
     reserva.save()
     if recien_confirmada:
-        _avisar_reserva_confirmada(reserva)
+        avisar_reserva_confirmada(reserva)
     return reserva
 
 

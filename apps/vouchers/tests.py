@@ -376,3 +376,75 @@ class TelefonoDelCompradorTest(TestCase):
             self.assertTrue(form.is_valid(), f'{escrito}: {form.errors}')
             self.assertEqual(form.cleaned_data['comprador_telefono'], '+5491161669218',
                              f'no se normalizó "{escrito}"')
+
+
+class CanjeAvisaTest(VoucherBaseTest):
+    """Canjear un voucher es confirmar una reserva, y tiene que avisar como cualquier otra.
+
+    Hasta el 30/12/2026 `canjear` escribía el estado a mano sin pasar por el camino común, así
+    que a quien recibía un spa de regalo no le llegaba NADA: ni la confirmación, ni el
+    horario, ni cómo llegar. Al equipo tampoco. La reserva quedaba perfecta en el CRM y la
+    persona, esperando.
+    """
+
+    def _canjear(self):
+        voucher = services.aprobar(self._voucher(), usuario=self.user)
+        with patch('apps.whatsapp.tasks.enviar_confirmacion_reserva.delay') as confirmacion, \
+             patch('apps.whatsapp.tasks.notificar_reserva_aprobada.delay'), \
+             patch('apps.configuracion.tasks.enviar_aviso_interno.delay') as aviso:
+            with self.captureOnCommitCallbacks(execute=True):
+                reserva, _ = services.canjear(
+                    voucher.codigo, telefono='1166391284', nombre_contacto='Martina',
+                    turno_id=self.turno.pk, fecha=_un_sabado())
+        return reserva, confirmacion, aviso
+
+    def test_al_cliente_le_llega_la_confirmacion(self):
+        reserva, confirmacion, _ = self._canjear()
+        confirmacion.assert_called_once_with(reserva.id)
+
+    def test_al_equipo_le_llega_el_aviso(self):
+        _, _, aviso = self._canjear()
+        eventos = [c.args[0] for c in aviso.call_args_list]
+        self.assertIn(AvisoInterno.Evento.RESERVA_CONFIRMADA, eventos)
+
+
+class BloquePagoTest(VoucherBaseTest):
+    """El mensaje de confirmación no le puede hablar de seña a quien no pagó ninguna."""
+
+    def _contexto(self, fecha=None):
+        from apps.whatsapp.tasks import _contexto_confirmacion
+
+        ConfiguracionNegocio.get_solo()
+        voucher = services.aprobar(self._voucher(), usuario=self.user)
+        with patch('apps.whatsapp.tasks.enviar_confirmacion_reserva.delay'), \
+             patch('apps.whatsapp.tasks.notificar_reserva_aprobada.delay'), \
+             patch('apps.configuracion.tasks.enviar_aviso_interno.delay'):
+            reserva, _ = services.canjear(
+                voucher.codigo, telefono='1166391284', nombre_contacto='Martina',
+                turno_id=self.turno.pk, fecha=fecha or _un_sabado())
+        return reserva, _contexto_confirmacion(reserva)
+
+    def test_con_el_voucher_cubriendo_todo_dice_que_esta_abonado(self):
+        reserva, contexto = self._contexto()
+        self.assertEqual(reserva.saldo, Decimal('0'))
+        self.assertEqual(contexto['bloque_pago'], 'Ya está todo abonado ✅')
+        self.assertNotIn('Seña', contexto['bloque_pago'])
+        self.assertNotIn('$0', contexto['bloque_pago'])
+
+    def test_con_saldo_pendiente_detalla_sena_y_saldo(self):
+        """El caso de siempre: pagó la seña y le queda la mitad para el día del spa."""
+        from apps.reservas.models import Reserva
+        from apps.whatsapp.tasks import _contexto_confirmacion
+        from apps.contactos.models import Contacto
+
+        ConfiguracionNegocio.get_solo()
+        reserva = Reserva.objects.create(
+            contacto=Contacto.objects.create(nombre='Martina', telefono='+5491166391284'),
+            circuito=self.circuito, turno=self.turno, fecha=_un_sabado(),
+            cantidad_personas=2, precio_total=Decimal('350000'),
+            monto_sena=Decimal('175000'), monto_pagado=Decimal('175000'),
+            estado=Reserva.Estado.CONFIRMADO,
+        )
+        bloque = _contexto_confirmacion(reserva)['bloque_pago']
+        self.assertIn('Seña abonada: $175.000', bloque)
+        self.assertIn('Saldo a abonar el día del turno: $175.000', bloque)

@@ -122,12 +122,23 @@ def _contexto_confirmacion(reserva):
     else:
         desglose = ''
 
+    # El bloque de plata entero, en UNA variable, porque depende de un "si" y el texto de la
+    # plantilla no tiene condicionales. Con la reserva saldada --un voucher de regalo que
+    # cubrió la experiencia, o alguien que pagó todo junto-- las dos líneas de siempre
+    # mienten: "Seña abonada: $356.000" a quien no pagó ninguna seña, y "Saldo a abonar: $0".
+    if reserva.saldo > 0:
+        bloque_pago = (f'Seña abonada: {plata(reserva.monto_pagado)}\n'
+                       f'Saldo a abonar el día del turno: {plata(reserva.saldo)}')
+    else:
+        bloque_pago = 'Ya está todo abonado ✅'
+
     return {
         'nombre': reserva.contacto.nombre or '',
         'total': plata(reserva.total),
         'desglose': desglose,
         'sena_pagada': plata(reserva.monto_pagado),
         'saldo': plata(reserva.saldo),
+        'bloque_pago': bloque_pago,
         'circuito': reserva.circuito.nombre,
         'fecha': fecha,
         'turno': reserva.turno.nombre,

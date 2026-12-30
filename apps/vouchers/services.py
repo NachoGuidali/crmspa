@@ -295,4 +295,10 @@ def canjear(codigo, *, telefono, nombre_contacto, turno_id, fecha, cantidad_pers
     voucher.reserva_canje = reserva
     voucher.canjeado_at = timezone.now()
     voucher.save(update_fields=['estado', 'reserva_canje', 'canjeado_at'])
+
+    # La reserva quedó confirmada, así que avisa igual que cualquier otra: al cliente le llega
+    # la confirmación con el horario y cómo llegar, al equipo el aviso, y el bot vuelve a
+    # quedar disponible para esa charla. Sin esto, quien recibía un spa de regalo coordinaba
+    # el día y después no recibía absolutamente nada.
+    reservas_services.avisar_reserva_confirmada(reserva)
     return reserva, voucher
